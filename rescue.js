@@ -370,10 +370,18 @@ function soundSirens({ traffic, ambulances }) {
   }
 }
 
-// Sends a free ambulance from the base. False when there is none.
-function sendAmbulance(rescue, accident) {
-  const ambulance = rescue.ambulances.find(({ state }) => state === 'base');
-  if (!ambulance || !isOpen(accident)) return false;
+const nextFree = (rescue) => rescue.ambulances.find(({ state }) => state === 'base');
+
+// What an ambulance is doing, in the five ways that a player cares about.
+function statusOf({ state, goal, patient }) {
+  if (state === 'base' || state === 'loading') return state;
+  if (patient) return 'carrying';
+  return goal ? 'going' : 'home';
+}
+
+// Sends an ambulance from the base, any free one unless you name it. False when it isn't there.
+function sendAmbulance(rescue, accident, ambulance = nextFree(rescue)) {
+  if (!ambulance || ambulance.state !== 'base' || !isOpen(accident)) return false;
   const start = pointOnEdge(rescue.town, rescue.base.edge, rescue.base.t);
   Object.assign(ambulance, { state: 'leaving', goal: accident, wait: 0, door: 0, v: 0, side: 0, x: rescue.base.x, z: rescue.base.z, path: null });
   const size = Math.hypot(start.x - ambulance.x, start.z - ambulance.z);
@@ -614,6 +622,6 @@ function moveAmbulance(rescue, ambulance, dt) {
 if (typeof module !== 'undefined') {
   module.exports = {
     RESCUE, findRoute, createPath, pointOnPath, createRescue, updateRescue, isOpen, countFree, canCommand,
-    sendAmbulance, redirectAmbulance, dropPatient,
+    sendAmbulance, redirectAmbulance, dropPatient, nextFree, statusOf,
   };
 }

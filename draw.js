@@ -16,6 +16,8 @@ const COLOURS = {
   tyre: 0x23252b, headlight: 0xfff3c4, taillight: 0x8a2f2a,
   // Kept for things that you play with: nothing else in town may look like this.
   ambulance: 0x12b5a6, white: 0xffffff,
+  // One for each ambulance. The clocks use green, orange and red, and the base teal.
+  fleet: [0xffd23f, 0xff5fc4, 0x4aa3ff, 0xa77bff, 0xf3ead2, 0x9a6a45],
 };
 
 // Heights of the flat layers, in town units. They need gaps, or they flicker.
@@ -351,7 +353,7 @@ function drawTown(town) {
       for (const strip of [{ ...outer, z1: lot.z0 }, { ...outer, z0: lot.z1 }, { ...outer, x1: lot.x0 }, { ...outer, x0: lot.x1 }]) {
         outline.flat(strip, LAYER.glow, 0xffffff);
       }
-      const glow = new THREE.Mesh(outline.build(), clipToTable(new THREE.MeshBasicMaterial({ color: 0xffd23f })));
+      const glow = new THREE.Mesh(outline.build(), clipToTable(new THREE.MeshBasicMaterial({ color: 0xffffff })));
       glow.visible = false;
       group.add(glow);
       bases[lot.service] = { lot, lamps, glow, centre: new THREE.Vector3(lot.x, top / 2, lot.z) };

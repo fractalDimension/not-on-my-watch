@@ -6,7 +6,7 @@ Object.assign(globalThis, plan); // the page shares these between scripts
 const flow = require('../traffic.js');
 Object.assign(globalThis, flow);
 const rules = require('../rescue.js');
-const { RESCUE, createRescue, updateRescue, isOpen, countFree, canCommand, sendAmbulance, redirectAmbulance, dropPatient, findRoute } = rules;
+const { RESCUE, createRescue, updateRescue, isOpen, countFree, canCommand, sendAmbulance, redirectAmbulance, dropPatient, findRoute, statusOf } = rules;
 const { TRAFFIC } = flow;
 
 const start = (seed) => {
@@ -196,4 +196,20 @@ test('with every ambulance out, the base refuses', () => {
   while (rescue.accidents.length < 1) updateRescue(rescue, 1 / 30);
   for (let i = 0; i < RESCUE.fleet; i++) assert.ok(sendAmbulance(rescue, rescue.accidents[0]));
   assert.equal(sendAmbulance(rescue, rescue.accidents[0]), false);
+});
+
+test('you can send one ambulance in particular, and its status follows the trip', () => {
+  const rescue = start(3);
+  while (!rescue.accidents.length) updateRescue(rescue, 1 / 30);
+  const [accident] = rescue.accidents;
+  const ambulance = rescue.ambulances[2];
+  const seen = [statusOf(ambulance)];
+  assert.ok(sendAmbulance(rescue, accident, ambulance));
+  assert.equal(sendAmbulance(rescue, accident, ambulance), false); // it has left
+  assert.deepEqual(rescue.ambulances.map(({ state }) => state), ['base', 'base', 'leaving']);
+  for (let i = 0; i < 4000 && !(seen.length > 1 && seen.at(-1) === 'base'); i++) {
+    updateRescue(rescue, 1 / 30);
+    if (statusOf(ambulance) !== seen.at(-1)) seen.push(statusOf(ambulance));
+  }
+  assert.deepEqual(seen, ['base', 'going', 'loading', 'carrying', 'base']);
 });

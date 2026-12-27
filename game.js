@@ -1,7 +1,7 @@
 'use strict';
 /* global THREE, createTown, drawTown, disposeTown, tableEdge, createTraffic, updateTraffic, drawTraffic,
    RESCUE, createRescue, updateRescue, isOpen, countFree, canCommand, sendAmbulance, redirectAmbulance, dropPatient, createPath, whereIs,
-   drawRescue, createMarkers, createPicture, paintBoot, paintCounter */
+   nextFree, statusOf, COLOURS, drawRescue, createMarkers, createPicture, paintBoot, paintCounter, paintBadge, paintSlot */
 
 const TABLE_RADIUS = 0.95;  // metres
 const TABLE_AWAY = 1.4;     // metres from your head to the middle of the table in a headset
@@ -58,16 +58,22 @@ for (const radius of [1.6, 2.6, 3.8, 5.2]) {
 }
 scene.add(floor);
 
-const counter = createPicture(scene, 0.42, 0.12, 512, paintCounter);
+// The board behind the table: people saved and lost, and below that a place for each ambulance.
+const board = new THREE.Group();
+scene.add(board);
+const counter = createPicture(board, 0.5, 0.143, 512, paintCounter);
+counter.mesh.position.y = 0.15;
+const slots = COLOURS.fleet.map(() => createPicture(board, 0.25, 0.13, 256, paintSlot));
+
 function placeTable(x, y, z) {
   table.position.set(x, y, z);
   leg.scale.y = y - 0.06;
   leg.position.y = -0.06 - leg.scale.y / 2;
   floor.position.set(x, 0, z);
   tableEdge.centre.value.set(x, y, z);
-  // The counter stands behind the table, seen from where you are.
+  // The board stands behind the table, seen from where you are.
   const away = new THREE.Vector3(x - camera.position.x, 0, z - camera.position.z).setLength(TABLE_RADIUS + 0.12);
-  counter.mesh.position.set(x + away.x, y + 0.16, z + away.z);
+  board.position.set(x + away.x, y + 0.13, z + away.z);
   tableEdge.radius.value = TABLE_RADIUS;
 }
 
@@ -142,12 +148,19 @@ const markers = createMarkers(scene, RESCUE.mostOpen + 5);
 const boot = createPicture(scene, 0.09, 0.09, 128, paintBoot);
 boot.set('boot');
 boot.mesh.visible = false;
+const badges = COLOURS.fleet.map(() => {
+  const badge = createPicture(scene, 1, 1, 128, paintBadge);
+  const pole = new THREE.Mesh(markers[0].pole.geometry, new THREE.MeshBasicMaterial());
+  scene.add(pole);
+  return { ...badge, pole, foot: new THREE.Vector3(), order: 0, size: 0 };
+});
 const inTown = (x, y, z, target = new THREE.Vector3()) => target.set(x, y, z).applyMatrix4(drawn.group.matrixWorld);
 const fromMiddle = (point) => Math.hypot(point.x - table.position.x, point.z - table.position.z);
 const toRight = new THREE.Vector3();
 
 function showMarkers() {
-  const shown = rescue.accidents.filter((accident) => accident.state !== 'riding');
+  // While someone is being loaded, the ambulance's badge says so.
+  const shown = rescue.accidents.filter(isOpen);
   const size = 0.036 * Math.pow(view.zoom, 0.35);
   toRight.set(1, 0, 0).applyQuaternion(camera.quaternion).setY(0).normalize();
   markers.forEach((marker, i) => {
@@ -157,7 +170,9 @@ function showMarkers() {
     face.visible = pole.visible = Boolean(accident);
     pointer.visible = false;
     if (!accident) return;
-    marker.size = size;
+    const helper = rescue.ambulances.find((ambulance) => ambulance.goal === accident);
+    // Nobody is coming: big and bouncing. Someone is: small and quiet.
+    marker.size = size * (helper ? 0.68 : 1);
     inTown(accident.x, 1, accident.z, foot);
     const away = fromMiddle(foot);
     if (away > TABLE_RADIUS - 0.02) {
@@ -169,22 +184,40 @@ function showMarkers() {
       pointer.rotation.y = Math.atan2(-x, -z);
       pointer.scale.setScalar(0.028);
     } else {
-      const bounce = accident.state === 'loading' ? 0 : Math.abs(Math.sin(clock * 4 + accident.id)) * 0.008;
+      const bounce = helper ? 0 : Math.abs(Math.sin(clock * 4 + accident.id)) * 0.014;
       face.position.copy(foot).setY(table.position.y + 13 * drawn.group.scale.x + size + bounce);
     }
     const isUrgent = accident.left < 10 && isOpen(accident);
     uniforms.left.value = accident.left / accident.limit;
     uniforms.blink.value = isUrgent && Math.sin(clock * 14) > 0 ? 1 : 0;
-    uniforms.helped.value = accident.state === 'loading' || rescue.ambulances.some((ambulance) => ambulance.goal === accident) ? 1 : 0;
+    uniforms.helped.value = helper ? 1 : 0;
+    if (helper) uniforms.helper.value.set(COLOURS.fleet[helper.id]);
     uniforms.lit.value = hovered && hovered.thing === accident ? 1 : selected && isOpen(accident) ? 0.5 + 0.5 * Math.sin(clock * 7) : 0;
-    face.scale.setScalar(size * (isUrgent ? 1.15 : 1) * (hovered && hovered.thing === accident ? 1.2 : 1));
+    face.scale.setScalar(marker.size * (isUrgent ? 1.15 : 1) * (hovered && hovered.thing === accident ? 1.2 : 1));
   });
-  // Two at one spot, as after a crash, move apart.
-  for (let round = 0; round < 3; round++) {
-    for (const a of markers) {
-      for (const b of markers) {
-        if (a === b || !a.accident || !b.accident || a.accident.id > b.accident.id) continue;
-        const gap = size * 2.2 - a.face.position.distanceTo(b.face.position);
+  badges.forEach((badge, i) => {
+    const ambulance = rescue.ambulances[i];
+    const { mesh, pole, foot } = badge;
+    mesh.visible = Boolean(ambulance) && ambulance.state !== 'base' && fromMiddle(inTown(ambulance.x, 2, ambulance.z, foot)) < TABLE_RADIUS;
+    pole.visible = mesh.visible;
+    if (!mesh.visible) return;
+    const isMarked = ambulance === selected || (hovered && hovered.thing === ambulance);
+    badge.set(statusOf(ambulance), ambulance.id);
+    badge.size = size * 0.8;
+    pole.material.color.set(COLOURS.fleet[ambulance.id]);
+    mesh.position.copy(foot).setY(table.position.y + 8 * drawn.group.scale.x + badge.size);
+    mesh.scale.setScalar(badge.size * 2 * (isMarked ? 1.25 : 1));
+  });
+  // Those at one spot, as after a crash, move apart.
+  const floating = [
+    ...markers.filter(({ accident }) => accident).map(({ face, pole, foot, size: radius, accident }) => ({ face, pole, foot, radius, order: accident.id })),
+    ...badges.filter(({ mesh }) => mesh.visible).map(({ mesh, pole, foot, size: radius }, i) => ({ face: mesh, pole, foot, radius, order: i - 100 })),
+  ];
+  for (let round = 0; round < 4; round++) {
+    for (const a of floating) {
+      for (const b of floating) {
+        if (a.order >= b.order) continue;
+        const gap = (a.radius + b.radius) * 1.1 - a.face.position.distanceTo(b.face.position);
         if (gap <= 0) continue;
         const way = Math.sign(toRight.dot(b.foot) - toRight.dot(a.foot)) || 1;
         a.face.position.addScaledVector(toRight, -way * gap / 2);
@@ -192,24 +225,33 @@ function showMarkers() {
       }
     }
   }
-  for (const { accident, face, pole, foot } of markers) {
-    if (!accident) continue;
+  for (const { face, pole, foot } of floating) {
     face.quaternion.copy(facingYou(face.position));
     if (!pole.visible) continue;
     pole.position.copy(face.position);
     pole.lookAt(foot);         // a mesh looks along +z, and the stick lies along -z
     pole.scale.set(0.0022, 0.0022, -face.position.distanceTo(foot));
   }
-  const carries = selected && selected.state === 'carrying';
-  boot.mesh.visible = Boolean(carries) && fromMiddle(inTown(selected.x, 0, selected.z)) < TABLE_RADIUS;
+  board.visible = started;
+  board.quaternion.copy(facingYou(board.position));
+  board.updateMatrixWorld(true);
+  slots.forEach((slot, i) => {
+    const ambulance = rescue.ambulances[i];
+    slot.mesh.visible = Boolean(ambulance);
+    if (!ambulance) return;
+    slot.mesh.position.x = (i - (rescue.ambulances.length - 1) / 2) * 0.265;
+    const isLit = ambulance === selected || (hovered && hovered.thing === ambulance);
+    slot.set(statusOf(ambulance), i, ambulance.goal && isOpen(ambulance.goal) ? Math.ceil(ambulance.goal.left) : -1, Boolean(isLit));
+  });
+  boot.mesh.visible = Boolean(selected) && selected.state === 'carrying';
   if (boot.mesh.visible) {
-    inTown(selected.x, 4, selected.z, boot.mesh.position).y += 0.075 + 0.01 * view.zoom;
+    // Above the badge, or above its place on the board when the ambulance is out of view.
+    const { mesh } = badges[selected.id].mesh.visible ? badges[selected.id] : slots[selected.id];
+    mesh.getWorldPosition(boot.mesh.position).y += mesh.visible && mesh.parent === scene ? 0.06 + badges[selected.id].size : 0.11;
     boot.mesh.scale.setScalar(hovered && hovered.type === 'boot' ? 1.25 : 1);
     boot.mesh.quaternion.copy(facingYou(boot.mesh.position));
   }
   counter.set(rescue.saved, rescue.lost);
-  counter.mesh.visible = started;
-  counter.mesh.quaternion.copy(facingYou(counter.mesh.position));
 }
 const looker = new THREE.Object3D();
 function facingYou(position) {
@@ -220,7 +262,7 @@ function facingYou(position) {
 
 // ---- pointing and choosing. Aim goes to the nearest target, because the things in town are tiny.
 let hovered = null;         // { type, thing }: base, ambulance, accident or boot
-let selected = null;        // 'base' or an ambulance: what the next accident that you choose is for
+let selected = null;        // 'base' (any free one) or an ambulance: what the next accident that you choose is for
 const marks = { selected: null, hovered: null, hint: 0, refuse: 0, way: null, facing: 0 };
 const onTable = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 const cursor = flatRing(0.008, 0.013, 0xffffff);
@@ -232,6 +274,7 @@ function select(thing) {
 }
 
 const spot = new THREE.Vector3();
+const near = new THREE.Vector3();
 function findTarget(ray) {
   let best = null;
   let nearest = Infinity;
@@ -246,6 +289,16 @@ function findTarget(ray) {
   if (fromMiddle(inTown(centre.x, centre.y, centre.z, spot)) < TABLE_RADIUS) consider('base', 'base', spot, (lot.x1 - lot.x0) / 2 * unit);
   for (const ambulance of rescue.ambulances) {
     if (canCommand(ambulance) && fromMiddle(inTown(ambulance.x, 1.5, ambulance.z, spot)) < TABLE_RADIUS) consider('ambulance', ambulance, spot, 2.2 * unit);
+  }
+  badges.forEach(({ mesh, size }, i) => { if (mesh.visible && canCommand(rescue.ambulances[i])) consider('ambulance', rescue.ambulances[i], mesh.position, size); });
+  if (board.visible) {
+    rescue.ambulances.forEach((ambulance, i) => {
+      if (ambulance.state !== 'base' && !canCommand(ambulance)) return;
+      // A slot is wide, so aim counts from the nearest point along its middle.
+      const middle = slots[i].mesh.getWorldPosition(spot);
+      const across = ray.closestPointToPoint(middle, near).sub(middle).dot(toRight);
+      consider('ambulance', ambulance, middle.addScaledVector(toRight, clamp(across, -0.07, 0.07)), 0.05);
+    });
   }
   for (const { accident, face, foot, size } of markers) {
     if (!accident || !isOpen(accident)) continue;
@@ -266,7 +319,8 @@ function press(ray) {
   if (type === 'boot') { dropPatient(rescue, thing); select(null); return 'yes'; }
   if (type === 'accident') {
     if (!was) { marks.hint = 1.5; play('hint'); return 'no'; } // first choose who goes: they light up
-    const went = was === 'base' ? sendAmbulance(rescue, thing) : redirectAmbulance(rescue, was, thing);
+    const isHome = was === 'base' || was.state === 'base';
+    const went = isHome ? sendAmbulance(rescue, thing, was === 'base' ? undefined : was) : redirectAmbulance(rescue, was, thing);
     select(null);
     return went ? 'yes' : 'no';
   }
@@ -351,7 +405,7 @@ function update(dt) {
 // Draws everything as it is now, also during a pause. dt is 0 then.
 function show(dt) {
   showTraffic();
-  if (selected && (selected === 'base' ? !countFree(rescue) : !canCommand(selected))) select(null);
+  if (selected && (selected === 'base' ? !countFree(rescue) : selected.state !== 'base' && !canCommand(selected))) select(null);
   marks.selected = selected;
   marks.hovered = hovered && hovered.thing;
   marks.hint = Math.max(0, marks.hint - dt);
@@ -360,8 +414,9 @@ function show(dt) {
   marks.facing = Math.atan2(-(camera.position.z - table.position.z), camera.position.x - table.position.x) - view.angle;
   // The way that they would take, while you point at an accident.
   if (selected && hovered && hovered.type === 'accident') {
+    marks.wayFor = selected === 'base' ? nextFree(rescue) : selected;
     if (!marks.way || marks.wayTo !== hovered.thing || clock - marks.wayAt > 0.25) {
-      const isOut = selected !== 'base' && selected.path;
+      const isOut = marks.wayFor.path;
       marks.way = createPath(town, isOut ? whereIs(selected, town) : rescue.base, hovered.thing.access);
       Object.assign(marks, { wayTo: hovered.thing, wayAt: clock });
     }
@@ -373,7 +428,6 @@ function show(dt) {
   lamps[0].material.color.set(first ? 0xff2a3c : 0x5a1620);
   lamps[1].material.color.set(first ? 0x14285e : 0x3c7bff);
   glow.visible = selected === 'base' || marks.hovered === 'base' || (marks.hint > 0 && Math.sin(clock * 20) > 0);
-  glow.material.color.set(selected === 'base' || marks.hint > 0 ? 0xffd23f : 0xffffff);
 }
 function showAim(ray) {
   hovered = ray ? findTarget(ray) : null;

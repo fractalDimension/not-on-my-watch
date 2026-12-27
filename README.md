@@ -4,10 +4,13 @@ A VR game for the Meta Quest 2 browser, also playable on a laptop with mouse and
 You look down on a small town, and send ambulances to people who have had an accident, before their time runs out.
 It is a plain web page: three.js draws it and WebXR puts it in the headset. There is no build step.
 
-This version (v0.4.0) has accidents and ambulances. There is no score, health bar or difficulty yet, only a count of people saved and lost.
+This version (v0.4.1) has accidents and ambulances. There is no score, health bar or difficulty yet, only a count of people saved and lost.
 
 - A marker above each accident shows how long is left. At the edge of the table it points to one that is out of view.
-- Choose the ambulance building or an ambulance, then an accident. The lights above the building show how many are free.
+- Choose the ambulance building, an ambulance or its place on the board, then an accident.
+- Each ambulance has its own colour, on its roof, its route and the marker of the accident that it is going to.
+- Its badge and its place on the board show what it is doing: "!" on its way, an hourglass while loading, a face with a patient on board, a house when it is free and heading home, and Zz at the base.
+- Moving arrows lead to an accident, and a solid line leads to the hospital. Routes that share a road run side by side.
 - Two cars that are close crash into each other, and some drivers don't stop for people on a crossing.
 - Choose an ambulance with a patient, then the boot, to throw the patient out. Choosing another accident does both at once.
 
