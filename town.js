@@ -11,9 +11,9 @@ const PLAIN = { park: 'Park', homes: 'Houses', shops: 'Shops', flats: 'Apartment
 const nameOf = (kind) => LANDMARKS[kind] || PLAIN[kind];
 
 const SIZES = {
-  small: { cells: 3, landmarks: 5, plain: { park: 1, homes: 1, shops: 1, flats: 1 }, paths: [0, 1] },
-  medium: { cells: 4, landmarks: 8, plain: { park: 2, homes: 3, shops: 2, flats: 1 }, paths: [2, 3] },
-  large: { cells: 5, landmarks: 8, plain: { park: 4, homes: 6, shops: 4, flats: 3 }, paths: [3, 5] },
+  small: { cells: 5, landmarks: 8, plain: { park: 4, homes: 6, shops: 4, flats: 3 }, paths: [3, 5] },
+  medium: { cells: 6, landmarks: 8, plain: { park: 7, homes: 10, shops: 6, flats: 5 }, paths: [5, 7] },
+  large: { cells: 7, landmarks: 8, plain: { park: 10, homes: 15, shops: 9, flats: 7 }, paths: [7, 10] },
 };
 const BLOCK = 10;
 const ROAD = 3.4;
@@ -43,7 +43,7 @@ function createRandom(seed) {
   return random;
 }
 
-function createTown(seed, sizeName = 'medium') {
+function createTown(seed, sizeName = 'small') {
   const random = createRandom(seed);
   const size = SIZES[sizeName];
   const { cells } = size;
@@ -62,17 +62,22 @@ function createTown(seed, sizeName = 'medium') {
   const [columns, rows] = [cut(), cut()];
   const half = (cells * BLOCK + (cells + 1) * ROAD) / 2;
 
-  // ---- what stands where: of some deals, the one with the fewest look-alike neighbours
+  // ---- what stands where: dealt out, then swapped around until no look-alikes are neighbours
   const deck = [
     ...random.shuffle(Object.keys(LANDMARKS)).slice(0, size.landmarks),
     ...Object.entries(size.plain).flatMap(([kind, count]) => Array(count).fill(kind)),
   ];
   const twins = (deal) => deal.reduce((sum, kind, i) => sum
     + (i % cells < cells - 1 && deal[i + 1] === kind ? 1 : 0) + (deal[i + cells] === kind ? 1 : 0), 0);
-  let deal = random.shuffle(deck);
-  for (let i = 0; i < 40 && twins(deal); i++) {
-    const next = random.shuffle(deck);
-    if (twins(next) < twins(deal)) deal = next;
+  const deal = random.shuffle(deck);
+  let count = twins(deal);
+  for (let i = 0; i < 600 && count; i++) {
+    const [one, other] = [random.integer(0, deal.length - 1), random.integer(0, deal.length - 1)];
+    const swap = () => { [deal[one], deal[other]] = [deal[other], deal[one]]; };
+    swap();
+    const next = twins(deal);
+    if (next > count) swap();
+    else count = next;
   }
   const blocks = deal.map((kind, id) => {
     const [x0, x1] = columns[id % cells];

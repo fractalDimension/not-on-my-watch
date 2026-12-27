@@ -1,7 +1,7 @@
 'use strict';
 /* global THREE, SIZES, createTown, drawTown, edge, paintBoard, paintPause */
 
-const VERSION = '0.1.0';
+const VERSION = '0.1.1';
 const VR_LIFT = 0.15;      // metres added to the real height in a headset
 const DEAD_ZONE = 0.15;
 const TABLE = 0.95;        // metres from the middle of the table to its edge
@@ -10,7 +10,7 @@ const HEADSET = { away: 1.7, below: 1 };                      // metres from you
 const SPIN_SPEED = 1.6;    // radians per second with the stick pushed all the way
 const ZOOM_SPEED = 1.3;    // times e per second
 const SLIDE_SPEED = 0.8;   // metres of table per second
-const MAX_ZOOM = 4;
+const CLOSEST = 10;        // how much of the town still shows when zoomed in all the way, from the middle to the edge
 const HOLD = 1;            // seconds to hold for a new town
 
 const $ = (id) => document.getElementById(id);
@@ -53,7 +53,7 @@ const table = new THREE.Group();
 scene.add(table);
 const wood = new THREE.MeshLambertMaterial({ color: 0x9a6b45 });
 const rim = new THREE.Mesh(new THREE.TorusGeometry(TABLE + 0.02, 0.03, 10, 72).rotateX(Math.PI / 2), wood);
-rim.position.y = -0.012;
+rim.position.y = 0.008;     // higher than the ground of the town, also when zoomed in
 const slab = new THREE.Mesh(new THREE.CylinderGeometry(TABLE, TABLE * 0.92, 0.06, 72), wood);
 slab.position.y = -0.035;
 const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.3, 1, 24).translate(0, -0.5, 0), wood);
@@ -76,7 +76,7 @@ function openTown(seed) {
     table.remove(townMesh);
     townMesh.geometry.dispose();
   }
-  town = createTown(seed, SIZES[options.get('size')] ? options.get('size') : 'medium');
+  town = createTown(seed, SIZES[options.get('size')] ? options.get('size') : 'small');
   townMesh = drawTown(town);
   table.add(townMesh);
   Object.assign(wanted, fresh());
@@ -87,7 +87,7 @@ const newSeed = () => 1 + Math.floor(Math.random() * 999999);
 const townScale = (zoom) => TABLE / (town.half * 1.43) * zoom; // at zoom 1 the corners just fit on the round table
 function spin(angle) { wanted.turn += angle; }
 function zoomBy(factor) {
-  wanted.zoom = clamp(wanted.zoom * factor, 1, MAX_ZOOM);
+  wanted.zoom = clamp(wanted.zoom * factor, 1, town.half * 1.43 / CLOSEST);
   keepInside();
 }
 // Moves what you look at by metres of table, as seen by the player: right and away.

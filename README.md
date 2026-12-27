@@ -14,7 +14,7 @@ Play: https://fractaldimension.github.io/not-on-my-watch/ (or open `index.html`)
 | New town | hold N | hold A |
 | Pause | P | push a stick in |
 
-Address options: `?seed=7` for a certain town, `?size=small` or `?size=large`, `?scale=1` for a coarser and faster picture in the headset.
+Address options: `?seed=7` for a certain town, `?size=medium` (6 by 6 blocks) or `?size=large` (7 by 7) instead of 5 by 5, `?scale=1` for a coarser and faster picture in the headset.
 
 - `town.js` plans a town and doesn't draw. `models.js` turns it into shapes. `pictures.js` paints the signs. `game.js` is the rest.
 - Tests: `node --test`

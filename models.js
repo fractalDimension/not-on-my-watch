@@ -11,24 +11,29 @@ const PAINT = {
 };
 const HEIGHT = { road: 0.02, line: 0.05, kerb: 0.22, ground: 0.26, shade: 0.29 };
 
-// ---- the edge of the round table. Nothing shows past it, and what stands near it sinks into the table as a whole.
-// Every shape has an `anchor`: the middle (x, z) of the thing that it is part of, and how far that reaches.
+// ---- the edge of the round table. Nothing shows past it, and what stands near it sinks into the ground as a whole.
+// It must not be flattened instead: then walls, windows and roof end up at one height and flicker through each other.
+// Every shape has an `anchor`: the middle (x, z) of the thing that it is part of, how far that reaches, and its height.
+// The height is 0 for the ground itself, which stays, and -1 for a dark spot under a thing, which shrinks.
 const edge = { middle: { value: new THREE.Vector3() }, radius: { value: 1 } };
+const CUT = HEIGHT.ground - 0.01; // sunken parts are hidden just below the lawn, so that they don't hang out under the table
 function cutAtEdge(material) {
   material.onBeforeCompile = (shader) => {
     shader.uniforms.edgeMiddle = edge.middle;
     shader.uniforms.edgeRadius = edge.radius;
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec3 anchor;\nuniform vec3 edgeMiddle;\nuniform float edgeRadius;\nvarying vec2 vOut;')
+      .replace('#include <common>', '#include <common>\nattribute vec4 anchor;\nuniform vec3 edgeMiddle;\nuniform float edgeRadius;\nvarying vec3 vOut;')
       .replace('#include <begin_vertex>', `#include <begin_vertex>
         float reach = anchor.z * length(modelMatrix[0].xyz);
         float away = length((modelMatrix * vec4(anchor.x, 0.0, anchor.y, 1.0)).xz - edgeMiddle.xz);
-        float stand = 1.0 - smoothstep(edgeRadius - reach, edgeRadius - reach * 0.4, away);
-        transformed.y = min(transformed.y, 0.3) + max(transformed.y - 0.3, 0.0) * stand;
-        vOut = (modelMatrix * vec4(transformed, 1.0)).xz - edgeMiddle.xz;`);
+        float stand = anchor.w == 0.0 ? 1.0 : 1.0 - smoothstep(edgeRadius - reach, edgeRadius - reach * 0.4, away);
+        if (anchor.w < 0.0) transformed.xz = mix(anchor.xy, transformed.xz, stand);
+        else transformed.y -= anchor.w * (1.0 - stand);
+        vOut.xy = (modelMatrix * vec4(transformed, 1.0)).xz - edgeMiddle.xz;
+        vOut.z = anchor.w > 0.0 ? transformed.y : 1.0;`);
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform float edgeRadius;\nvarying vec2 vOut;')
-      .replace('#include <clipping_planes_fragment>', 'if (dot(vOut, vOut) > edgeRadius * edgeRadius) discard;');
+      .replace('#include <common>', '#include <common>\nuniform float edgeRadius;\nvarying vec3 vOut;')
+      .replace('#include <clipping_planes_fragment>', `if (dot(vOut.xy, vOut.xy) > edgeRadius * edgeRadius || vOut.z < ${CUT.toFixed(3)}) discard;`);
   };
   return material;
 }
@@ -37,18 +42,19 @@ function cutAtEdge(material) {
 class Parts {
   constructor() {
     this.data = { position: [], normal: [], color: [], anchor: [] };
-    this.anchor = [0, 0, 1];
+    this.thing = { x: 0, z: 0, reach: 1, height: 0 };
+    this.shapes = [];        // how many corners each has, and which thing it is part of
     this.frame = new THREE.Matrix4();
   }
 
   // What follows is part of one thing at (x, z), turned by quarters.
   at(x, z, reach, quarters = 0) {
-    this.anchor = [x, z, reach];
+    this.thing = { x, z, reach, height: 0 };
     this.frame.makeRotationY(quarters * Math.PI / 2).setPosition(x, 0, z);
     return this;
   }
 
-  add(shape, colour, x = 0, y = 0, z = 0, turn = [0, 0, 0]) {
+  add(shape, colour, x = 0, y = 0, z = 0, turn = [0, 0, 0], isShade = false) {
     const geometry = shape.index ? shape.toNonIndexed() : shape;
     geometry.applyMatrix4(new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(...turn)).setPosition(x, y, z)).applyMatrix4(this.frame);
     const { position, normal } = geometry.attributes;
@@ -58,8 +64,12 @@ class Parts {
       this.data.position.push(position.getX(i), position.getY(i), position.getZ(i));
       this.data.normal.push(normal.getX(i), normal.getY(i), normal.getZ(i));
       this.data.color.push(paint.r * shade, paint.g * shade, paint.b * shade);
-      this.data.anchor.push(...this.anchor);
     }
+    geometry.computeBoundingBox();
+    const top = geometry.boundingBox.max.y;
+    const isGround = top < HEIGHT.ground + 0.06;
+    if (!isGround) this.thing.height = Math.max(this.thing.height, top);
+    this.shapes.push({ count: position.count, thing: this.thing, isGround, isShade });
     return this;
   }
 
@@ -81,9 +91,12 @@ class Parts {
     return this.add(flat, colour, x, y, z);
   }
 
+  // A dark spot on the lawn passes for a shadow.
+  shade(shape, x, z) { return this.add(shape.rotateX(-Math.PI / 2), 0x6a9c4b, x, HEIGHT.shade, z, [0, 0, 0], true); }
+
   tree(x, z, size, random) {
     this.at(x, z, size);
-    this.disc(0x679a49, size * 0.95, size * 0.2, HEIGHT.shade, size * 0.2, 10);
+    this.shade(new THREE.CircleGeometry(size * 0.95, 10), size * 0.2, size * 0.2);
     this.tube(PAINT.wood, size * 0.16, size * 0.12, size, 0, HEIGHT.ground, 0, 6);
     const leaf = random.pick(PAINT.leaf);
     this.ball(leaf, size * 0.8, 0, HEIGHT.ground + size * 1.5, 0);
@@ -91,8 +104,12 @@ class Parts {
   }
 
   build() {
+    for (const { count, thing, isGround, isShade } of this.shapes) {
+      const height = isShade ? -1 : isGround ? 0 : thing.height;
+      for (let i = 0; i < count; i++) this.data.anchor.push(thing.x, thing.z, thing.reach, height);
+    }
     const geometry = new THREE.BufferGeometry();
-    for (const [name, values] of Object.entries(this.data)) geometry.setAttribute(name, new THREE.Float32BufferAttribute(values, 3));
+    for (const [name, values] of Object.entries(this.data)) geometry.setAttribute(name, new THREE.Float32BufferAttribute(values, name === 'anchor' ? 4 : 3));
     return geometry;
   }
 }
@@ -202,7 +219,7 @@ const LOOKS = {
 };
 function drawHouse(parts, { x, z, roof, turn }) {
   parts.at(x, z, 2.4, turn);
-  parts.sheet(0x6a9c4b, 3.5, 3.2, 0.3, HEIGHT.shade, 0.3);
+  parts.shade(new THREE.PlaneGeometry(3.5, 3.2), 0.3, 0.3);
   parts.box(PAINT.wall, 3.1, 1.9, 2.7, 0, G).roof(PAINT.roofs[roof], 3.6, 1.7, 3.3, 0, G + 1.9, 0);
   parts.box(PAINT.brick, 0.5, 1.2, 0.5, 0.9, G + 2.6, -0.5);
   parts.box(PAINT.door, 0.65, 1.25, 0.1, 0, G, 1.37);
