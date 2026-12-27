@@ -1,7 +1,7 @@
 'use strict';
-/* global THREE, SIZES, createTown, drawTown, edge, paintBoard, paintPause */
+/* global THREE, SIZES, createTown, drawTown, edge, createLife, stepLife, Cast, drawLife, paintBoard, paintPause */
 
-const VERSION = '0.1.1';
+const VERSION = '0.2.0';
 const VR_LIFT = 0.15;      // metres added to the real height in a headset
 const DEAD_ZONE = 0.15;
 const TABLE = 0.95;        // metres from the middle of the table to its edge
@@ -67,6 +67,8 @@ table.add(rim, slab, leg, board);
 // ---- the town, and how it lies on the table: turned, enlarged, and with (x, z) of the town in the middle
 let town = null;
 let townMesh = null;
+let life = null;
+const cast = new Cast();
 const fresh = () => ({ turn: 0.5, zoom: 1, x: 0, z: 0 });
 const wanted = fresh();    // where the player steers it
 const view = fresh();      // where it is: it follows a little later, so that it moves softly
@@ -78,7 +80,10 @@ function openTown(seed) {
   }
   town = createTown(seed, SIZES[options.get('size')] ? options.get('size') : 'small');
   townMesh = drawTown(town);
+  townMesh.add(cast.group);
   table.add(townMesh);
+  life = createLife(town);
+  for (let i = 0; i < 90; i++) stepLife(life, 1 / 30); // so that the cars are on their way
   Object.assign(wanted, fresh());
   Object.assign(view, wanted);
 }
@@ -116,6 +121,12 @@ function placeTown() {
   townMesh.position.set(-(view.x * cos + view.z * sin) * size, 0, (view.x * sin - view.z * cos) * size);
   table.getWorldPosition(edge.middle.value);
   edge.radius.value = TABLE;
+}
+// How large something in town is drawn: it shrinks to nothing before it reaches the edge of the table.
+function shows(x, z, reach) {
+  const inside = TABLE / townScale(view.zoom) - Math.hypot(x - view.x, z - view.z);
+  const size = clamp((inside - reach * 0.4) / (reach * 0.6), 0, 1);
+  return size < 0.05 ? 0 : size;
 }
 function showWholeTown() {
   const { turn } = wanted;
@@ -349,7 +360,11 @@ function frame(milliseconds) {
     updateHeadset(dt);
   } else if (isSteering()) updateLaptop(dt);
   else if (!playing) spin(0.12 * dt);  // behind the menu
-  if (!paused) moveTown(dt);
+  if (!paused) {
+    moveTown(dt);
+    stepLife(life, dt);
+    drawLife(cast, life, town, shows, dt);
+  }
   updateRing();
   renderer.render(scene, camera);
 }

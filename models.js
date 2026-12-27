@@ -17,13 +17,16 @@ const HEIGHT = { road: 0.02, line: 0.05, kerb: 0.22, ground: 0.26, shade: 0.29 }
 // The height is 0 for the ground itself, which stays, and -1 for a dark spot under a thing, which shrinks.
 const edge = { middle: { value: new THREE.Vector3() }, radius: { value: 1 } };
 const CUT = HEIGHT.ground - 0.01; // sunken parts are hidden just below the lawn, so that they don't hang out under the table
-function cutAtEdge(material) {
+// Things that move are instanced and shrink away instead (see cast.js), so here they are only cut off.
+function cutAtEdge(material, isMoving = false) {
+  material.customProgramCacheKey = () => (isMoving ? 'moving' : 'still');
   material.onBeforeCompile = (shader) => {
     shader.uniforms.edgeMiddle = edge.middle;
     shader.uniforms.edgeRadius = edge.radius;
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec4 anchor;\nuniform vec3 edgeMiddle;\nuniform float edgeRadius;\nvarying vec3 vOut;')
-      .replace('#include <begin_vertex>', `#include <begin_vertex>
+      .replace('#include <begin_vertex>', isMoving ? `#include <begin_vertex>
+        vOut = vec3((modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xz - edgeMiddle.xz, 1.0);` : `#include <begin_vertex>
         float reach = anchor.z * length(modelMatrix[0].xyz);
         float away = length((modelMatrix * vec4(anchor.x, 0.0, anchor.y, 1.0)).xz - edgeMiddle.xz);
         float stand = anchor.w == 0.0 ? 1.0 : 1.0 - smoothstep(edgeRadius - reach, edgeRadius - reach * 0.4, away);
@@ -237,6 +240,7 @@ function drawBusStop(parts, { x, z, isSouth }) {
 }
 
 const townMaterial = cutAtEdge(new THREE.MeshLambertMaterial({ vertexColors: true }));
+const movingMaterial = cutAtEdge(new THREE.MeshLambertMaterial({ vertexColors: true }), true);
 
 function drawTown(town) {
   const random = createRandom(town.seed + 1);
@@ -252,6 +256,7 @@ function drawTown(town) {
     return { x: (from.x + to.x) / 2, z: (from.z + to.z) / 2, isAcross, long: Math.hypot(to.x - from.x, to.z - from.z) - ROAD };
   };
   const lay = (colour, { isAcross }, along, aside, x, y, z) => parts.sheet(colour, isAcross ? along : aside, isAcross ? aside : along, x, y, z);
+  const cells = Math.sqrt(blocks.length);
   for (const road of roads) {
     const place = strip(road);
     const { x, z, isAcross, long } = place;
@@ -260,6 +265,8 @@ function drawTown(town) {
       const at = (i - (count - 1) / 2) * 1.7;
       lay(PAINT.line, place, 0.9, 0.16, x + (isAcross ? at : 0), HEIGHT.line, z + (isAcross ? 0 : at));
     }
+    const line = isAcross ? Math.floor(road.a / (cells + 1)) : road.a % (cells + 1);
+    if (line === 0 || line === cells) continue; // nobody lives on the other side of the outer roads
     for (const end of [-1, 1]) { // crossings
       for (let i = 0; i < 4; i++) {
         const [along, aside] = [end * (long / 2 - 0.6), (i - 1.5) * 0.8];
