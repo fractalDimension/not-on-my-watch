@@ -4,7 +4,7 @@ A VR game for the Meta Quest 2 browser, also playable on a laptop with mouse and
 You look down on a small town, and send ambulances to people who have had an accident, before their time runs out.
 It is a plain web page: three.js draws it and WebXR puts it in the headset. There is no build step.
 
-This version (v0.5.0) has levels, a health bar, a score, and hints for new players.
+This version (v0.5.1) has levels, a health bar, a score, and hints for new players.
 
 - Save enough people to finish a level before the health bar is empty. Everyone you lose takes a fifth of it, and everyone you save gives a little back.
 - Each level is a new town. The first ones are small and slow; later ones are bigger, faster and come with bursts of accidents.

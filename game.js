@@ -5,7 +5,8 @@
    paintResult, paintGoal, paintPoints, paintButton, paintHint, chooseHint, TOWN_SIZES, levelAt, multiplierFor, starsFor, freshSave, readSave, finishLevel */
 
 const TABLE_RADIUS = 0.95;  // metres
-const TABLE_AWAY = 1.4;     // metres from your head to the middle of the table in a headset
+const TABLE_AWAY = 1.7;     // metres from your head to the middle of the table in a headset
+const TABLE_BELOW = 1;      // metres from your eyes down to it, as when you stand at a kitchen table
 const TOWN_WIDTH = 0.666;   // metres from the middle to the edge of a town when zoomed out: it just fits the table
 const CLOSEST = 0.04;       // metres for one town unit when zoomed in, for towns of every size
 const SPIN_SPEED = 1.4;     // radians per second with the stick pushed all the way
@@ -739,7 +740,7 @@ function bringTable() {
   if (ahead.lengthSq() < 1e-4) return false;
   ahead.normalize();
   // Its height follows your eyes, so it fits sitting down and standing up.
-  placeTable(camera.position.x + ahead.x * TABLE_AWAY, clamp(camera.position.y - 0.65, 0.4, 1.2), camera.position.z + ahead.z * TABLE_AWAY);
+  placeTable(camera.position.x + ahead.x * TABLE_AWAY, clamp(camera.position.y - TABLE_BELOW, 0.3, 1.2), camera.position.z + ahead.z * TABLE_AWAY);
   return true;
 }
 // From zero at the edge of the dead zone, so that a light push moves slowly.
@@ -807,7 +808,7 @@ renderer.xr.addEventListener('sessionend', () => {
 // ---- main loop
 function resetView() {
   camera.scale.set(1, 1, 1);
-  camera.position.set(0, 2.4, 1.66);
+  camera.position.set(0, 3.05, 1.95);
   placeTable(0, 0.9, 0);
   camera.lookAt(0, 0.86, 0.08);
   resize();
