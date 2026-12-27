@@ -1,5 +1,7 @@
 'use strict';
-/* global THREE, createTown, drawTown, disposeTown, tableEdge, createTraffic, updateTraffic, drawTraffic */
+/* global THREE, createTown, drawTown, disposeTown, tableEdge, createTraffic, updateTraffic, drawTraffic,
+   RESCUE, createRescue, updateRescue, isOpen, countFree, canCommand, sendAmbulance, redirectAmbulance, dropPatient, createPath, whereIs,
+   drawRescue, createMarkers, createPicture, paintBoot, paintCounter */
 
 const TABLE_RADIUS = 0.95;  // metres
 const TABLE_AWAY = 1.4;     // metres from your head to the middle of the table in a headset
@@ -56,12 +58,16 @@ for (const radius of [1.6, 2.6, 3.8, 5.2]) {
 }
 scene.add(floor);
 
+const counter = createPicture(scene, 0.42, 0.12, 512, paintCounter);
 function placeTable(x, y, z) {
   table.position.set(x, y, z);
   leg.scale.y = y - 0.06;
   leg.position.y = -0.06 - leg.scale.y / 2;
   floor.position.set(x, 0, z);
   tableEdge.centre.value.set(x, y, z);
+  // The counter stands behind the table, seen from where you are.
+  const away = new THREE.Vector3(x - camera.position.x, 0, z - camera.position.z).setLength(TABLE_RADIUS + 0.12);
+  counter.mesh.position.set(x + away.x, y + 0.16, z + away.z);
   tableEdge.radius.value = TABLE_RADIUS;
 }
 
@@ -71,6 +77,8 @@ const view = { angle: 0, zoom: 1, focus: new THREE.Vector2(), spin: 0, grow: 0, 
 let town = null;
 let drawn = null;
 let traffic = null;
+let rescue = null;
+let rescuePicture = null;
 let showTraffic = null;     // moves the drawn cars and people to where the traffic says they are
 function newTown(seed) {
   if (drawn) disposeTown(drawn);
@@ -78,13 +86,16 @@ function newTown(seed) {
   drawn = drawTown(town);
   traffic = createTraffic(town);
   showTraffic = drawTraffic(traffic, drawn.group);
+  rescue = createRescue(town, traffic);
+  rescuePicture = drawRescue(rescue, drawn.group, drawn.bases.ambulance);
   scene.add(drawn.group);
   setPaused(false);
   Object.assign(view, { angle: Math.PI / 4, zoom: 1, spin: 0, grow: 0 });
   view.focus.set(0, 0);
   view.slide.set(0, 0);
+  select(null);
   hovered = null;
-  alarm = 0;
+  Object.assign(marks, { hint: 0, refuse: 0, way: null });
   placeTown();
   $('seed').textContent = `Town ${seed}`;
 }
@@ -126,30 +137,144 @@ function steer(dt, { spin, zoom, right, away }, facing) {
   slideBy(view.slide.x * SLIDE_SPEED * dt, view.slide.y * SLIDE_SPEED * dt, facing);
 }
 
-// ---- pointing. Aim goes to the nearest target, because the things in town are tiny.
-let hovered = null;
-let alarm = 0;              // seconds left of the lamps' hurry after a press
+// ---- markers above the accidents. One that is out of view waits at the edge of the table and points the way.
+const markers = createMarkers(scene, RESCUE.mostOpen + 5);
+const boot = createPicture(scene, 0.09, 0.09, 128, paintBoot);
+boot.set('boot');
+boot.mesh.visible = false;
+const inTown = (x, y, z, target = new THREE.Vector3()) => target.set(x, y, z).applyMatrix4(drawn.group.matrixWorld);
+const fromMiddle = (point) => Math.hypot(point.x - table.position.x, point.z - table.position.z);
+const toRight = new THREE.Vector3();
+
+function showMarkers() {
+  const shown = rescue.accidents.filter((accident) => accident.state !== 'riding');
+  const size = 0.036 * Math.pow(view.zoom, 0.35);
+  toRight.set(1, 0, 0).applyQuaternion(camera.quaternion).setY(0).normalize();
+  markers.forEach((marker, i) => {
+    const accident = shown[i] || null;
+    const { face, pole, pointer, uniforms, foot } = marker;
+    marker.accident = accident;
+    face.visible = pole.visible = Boolean(accident);
+    pointer.visible = false;
+    if (!accident) return;
+    marker.size = size;
+    inTown(accident.x, 1, accident.z, foot);
+    const away = fromMiddle(foot);
+    if (away > TABLE_RADIUS - 0.02) {
+      const [x, z] = [(foot.x - table.position.x) / away, (foot.z - table.position.z) / away];
+      face.position.set(table.position.x + x * (TABLE_RADIUS + 0.025), table.position.y + 0.06, table.position.z + z * (TABLE_RADIUS + 0.025));
+      pole.visible = false;
+      pointer.visible = true;
+      pointer.position.set(face.position.x + x * 0.03, table.position.y + 0.012, face.position.z + z * 0.03);
+      pointer.rotation.y = Math.atan2(-x, -z);
+      pointer.scale.setScalar(0.028);
+    } else {
+      const bounce = accident.state === 'loading' ? 0 : Math.abs(Math.sin(clock * 4 + accident.id)) * 0.008;
+      face.position.copy(foot).setY(table.position.y + 13 * drawn.group.scale.x + size + bounce);
+    }
+    const isUrgent = accident.left < 10 && isOpen(accident);
+    uniforms.left.value = accident.left / accident.limit;
+    uniforms.blink.value = isUrgent && Math.sin(clock * 14) > 0 ? 1 : 0;
+    uniforms.helped.value = accident.state === 'loading' || rescue.ambulances.some((ambulance) => ambulance.goal === accident) ? 1 : 0;
+    uniforms.lit.value = hovered && hovered.thing === accident ? 1 : selected && isOpen(accident) ? 0.5 + 0.5 * Math.sin(clock * 7) : 0;
+    face.scale.setScalar(size * (isUrgent ? 1.15 : 1) * (hovered && hovered.thing === accident ? 1.2 : 1));
+  });
+  // Two at one spot, as after a crash, move apart.
+  for (let round = 0; round < 3; round++) {
+    for (const a of markers) {
+      for (const b of markers) {
+        if (a === b || !a.accident || !b.accident || a.accident.id > b.accident.id) continue;
+        const gap = size * 2.2 - a.face.position.distanceTo(b.face.position);
+        if (gap <= 0) continue;
+        const way = Math.sign(toRight.dot(b.foot) - toRight.dot(a.foot)) || 1;
+        a.face.position.addScaledVector(toRight, -way * gap / 2);
+        b.face.position.addScaledVector(toRight, way * gap / 2);
+      }
+    }
+  }
+  for (const { accident, face, pole, foot } of markers) {
+    if (!accident) continue;
+    face.quaternion.copy(facingYou(face.position));
+    if (!pole.visible) continue;
+    pole.position.copy(face.position);
+    pole.lookAt(foot);         // a mesh looks along +z, and the stick lies along -z
+    pole.scale.set(0.0022, 0.0022, -face.position.distanceTo(foot));
+  }
+  const carries = selected && selected.state === 'carrying';
+  boot.mesh.visible = Boolean(carries) && fromMiddle(inTown(selected.x, 0, selected.z)) < TABLE_RADIUS;
+  if (boot.mesh.visible) {
+    inTown(selected.x, 4, selected.z, boot.mesh.position).y += 0.075 + 0.01 * view.zoom;
+    boot.mesh.scale.setScalar(hovered && hovered.type === 'boot' ? 1.25 : 1);
+    boot.mesh.quaternion.copy(facingYou(boot.mesh.position));
+  }
+  counter.set(rescue.saved, rescue.lost);
+  counter.mesh.visible = started;
+  counter.mesh.quaternion.copy(facingYou(counter.mesh.position));
+}
+const looker = new THREE.Object3D();
+function facingYou(position) {
+  looker.position.copy(position);
+  looker.lookAt(camera.position);
+  return looker.quaternion;
+}
+
+// ---- pointing and choosing. Aim goes to the nearest target, because the things in town are tiny.
+let hovered = null;         // { type, thing }: base, ambulance, accident or boot
+let selected = null;        // 'base' or an ambulance: what the next accident that you choose is for
+const marks = { selected: null, hovered: null, hint: 0, refuse: 0, way: null, facing: 0 };
 const onTable = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 const cursor = flatRing(0.008, 0.013, 0xffffff);
 cursor.visible = false;
 scene.add(cursor);
+function select(thing) {
+  selected = thing;
+  marks.way = null;
+}
+
+const spot = new THREE.Vector3();
 function findTarget(ray) {
   let best = null;
   let nearest = Infinity;
-  for (const [type, base] of Object.entries(drawn.bases)) {
-    const centre = base.centre.clone().applyMatrix4(drawn.group.matrixWorld);
-    if (Math.hypot(centre.x - table.position.x, centre.z - table.position.z) > TABLE_RADIUS) continue;
-    const half = Math.max(base.lot.x1 - base.lot.x0, base.lot.z1 - base.lot.z0) / 2 * drawn.group.scale.x;
-    const miss = ray.distanceToPoint(centre) - half;
-    if (miss < AIM_HELP && miss < nearest) { best = type; nearest = miss; }
+  const consider = (type, thing, point, radius, ease = 0) => {
+    const miss = ray.distanceToPoint(point);
+    if (miss > radius + AIM_HELP) return;
+    const score = miss - radius / 2 - ease;
+    if (score < nearest) { nearest = score; best = { type, thing }; }
+  };
+  const unit = drawn.group.scale.x;
+  const { lot, centre } = drawn.bases.ambulance;
+  if (fromMiddle(inTown(centre.x, centre.y, centre.z, spot)) < TABLE_RADIUS) consider('base', 'base', spot, (lot.x1 - lot.x0) / 2 * unit);
+  for (const ambulance of rescue.ambulances) {
+    if (canCommand(ambulance) && fromMiddle(inTown(ambulance.x, 1.5, ambulance.z, spot)) < TABLE_RADIUS) consider('ambulance', ambulance, spot, 2.2 * unit);
   }
+  for (const { accident, face, foot, size } of markers) {
+    if (!accident || !isOpen(accident)) continue;
+    // Once you have chosen who goes, accidents are what you are after.
+    consider('accident', accident, face.position, size, selected ? 0.03 : 0);
+    if (fromMiddle(foot) < TABLE_RADIUS) consider('accident', accident, foot, 2 * unit, selected ? 0.03 : 0);
+  }
+  if (boot.mesh.visible) consider('boot', selected, boot.mesh.position, 0.045, 0.02);
   return best;
 }
+
+// Returns 'yes', 'no' or null, for the controller to answer with.
 function press(ray) {
   const target = ray && findTarget(ray);
-  if (!target) return false;
-  alarm = 1.5;              // dispatching comes later; for now the building only shows that it heard you
-  return true;
+  const was = selected;
+  if (!target) { select(null); return was ? 'yes' : null; }
+  const { type, thing } = target;
+  if (type === 'boot') { dropPatient(rescue, thing); select(null); return 'yes'; }
+  if (type === 'accident') {
+    if (!was) { marks.hint = 1.5; play('hint'); return 'no'; } // first choose who goes: they light up
+    const went = was === 'base' ? sendAmbulance(rescue, thing) : redirectAmbulance(rescue, was, thing);
+    select(null);
+    return went ? 'yes' : 'no';
+  }
+  if (type === 'base' && !countFree(rescue)) { select(null); marks.refuse = 0.7; play('refuse'); return 'no'; }
+  select(was === thing ? null : thing);
+  marks.hint = 0;
+  play('choose');
+  return 'yes';
 }
 
 // ---- pause. The town stands still, but you can go on looking around it.
@@ -167,24 +292,94 @@ function setPaused(on) {
   pauseSign.visible = on;
 }
 
-let clock = 0;
-function update(dt) {
-  updateTraffic(traffic, dt);
-  showTraffic();
-  clock += dt;
-  alarm = Math.max(0, alarm - dt);
-  for (const [type, base] of Object.entries(drawn.bases)) {
-    const first = Math.sin(clock * (alarm ? 28 : 4)) > 0;
-    base.lamps[0].material.color.set(first ? 0xff2a3c : 0x5a1620);
-    base.lamps[1].material.color.set(first ? 0x14285e : 0x3c7bff);
-    base.glow.visible = type === hovered || alarm > 0;
+// ---- sound: a few beeps for now. Browsers allow it only after a click.
+let audio = null;
+function startAudio() {
+  audio = audio || new AudioContext();
+  audio.resume().catch(() => {});
+}
+// Each note: pitch at the start, pitch at the end, when, how long.
+const SOUNDS = {
+  choose: ['triangle', [[520, 700, 0, 0.07]]],
+  hint: ['triangle', [[420, 420, 0, 0.06], [420, 420, 0.12, 0.06]]],
+  refuse: ['sawtooth', [[120, 105, 0, 0.16], [100, 80, 0.2, 0.28]]],
+  accident: ['square', [[880, 430, 0, 0.16], [430, 880, 0.18, 0.12]]],
+  sent: ['triangle', [[600, 800, 0, 0.12], [800, 600, 0.14, 0.12], [600, 800, 0.28, 0.12]]],
+  picked: ['sine', [[300, 620, 0, 0.14]]],
+  dropped: ['sine', [[900, 160, 0, 0.45]]],
+  saved: ['triangle', [[523, 523, 0, 0.1], [659, 659, 0.1, 0.1], [784, 784, 0.2, 0.22]]],
+  lost: ['sawtooth', [[330, 300, 0, 0.22], [294, 262, 0.24, 0.22], [247, 150, 0.48, 0.6]]],
+};
+function play(name, x = null, z = null) {
+  if (!audio || audio.state !== 'running') return;
+  const [type, notes] = SOUNDS[name];
+  const pan = audio.createStereoPanner();
+  if (x !== null) {          // from the side where it happened
+    inTown(x, 0, z, spot).sub(camera.position).setY(0).normalize();
+    pan.pan.value = clamp(spot.dot(toRight) * 1.3, -1, 1);
   }
+  pan.connect(audio.destination);
+  for (const [from, to, when, long] of notes) {
+    const start = audio.currentTime + when;
+    const tone = audio.createOscillator();
+    const level = audio.createGain();
+    tone.type = type;
+    tone.frequency.setValueAtTime(from, start);
+    tone.frequency.exponentialRampToValueAtTime(to, start + long);
+    level.gain.setValueAtTime(type === 'sawtooth' || type === 'square' ? 0.05 : 0.12, start);
+    level.gain.exponentialRampToValueAtTime(0.001, start + long);
+    tone.connect(level).connect(pan);
+    tone.start(start);
+    tone.stop(start + long);
+  }
+}
+
+// ---- the game goes on
+let clock = 0;
+let started = false;        // until the first game, the town behind the menu has no accidents
+function update(dt) {
+  clock += dt;
+  if (started) updateRescue(rescue, dt); else updateTraffic(traffic, dt);
+  for (const event of rescue.events.splice(0)) {
+    const { x, z } = event.accident || event.ambulance || event;
+    play(event.type, x, z);
+    if (event.type === 'lost') rescuePicture.rise('ghost', x, z);
+    if (event.type === 'saved') rescuePicture.rise('saved', x, z);
+  }
+}
+
+// Draws everything as it is now, also during a pause. dt is 0 then.
+function show(dt) {
+  showTraffic();
+  if (selected && (selected === 'base' ? !countFree(rescue) : !canCommand(selected))) select(null);
+  marks.selected = selected;
+  marks.hovered = hovered && hovered.thing;
+  marks.hint = Math.max(0, marks.hint - dt);
+  marks.refuse = Math.max(0, marks.refuse - dt);
+  marks.zoom = view.zoom;
+  marks.facing = Math.atan2(-(camera.position.z - table.position.z), camera.position.x - table.position.x) - view.angle;
+  // The way that they would take, while you point at an accident.
+  if (selected && hovered && hovered.type === 'accident') {
+    if (!marks.way || marks.wayTo !== hovered.thing || clock - marks.wayAt > 0.25) {
+      const isOut = selected !== 'base' && selected.path;
+      marks.way = createPath(town, isOut ? whereIs(selected, town) : rescue.base, hovered.thing.access);
+      Object.assign(marks, { wayTo: hovered.thing, wayAt: clock });
+    }
+  } else marks.way = null;
+  rescuePicture.show(clock, dt, marks);
+  showMarkers();
+  const { lamps, glow } = drawn.bases.ambulance;
+  const first = Math.sin(clock * (selected === 'base' ? 20 : 4)) > 0;
+  lamps[0].material.color.set(first ? 0xff2a3c : 0x5a1620);
+  lamps[1].material.color.set(first ? 0x14285e : 0x3c7bff);
+  glow.visible = selected === 'base' || marks.hovered === 'base' || (marks.hint > 0 && Math.sin(clock * 20) > 0);
+  glow.material.color.set(selected === 'base' || marks.hint > 0 ? 0xffd23f : 0xffffff);
 }
 function showAim(ray) {
   hovered = ray ? findTarget(ray) : null;
   onTable.constant = -table.position.y - 0.012;
-  const spot = ray && ray.intersectPlane(onTable, cursor.position);
-  cursor.visible = Boolean(spot) && Math.hypot(spot.x - table.position.x, spot.z - table.position.z) < TABLE_RADIUS;
+  const at = ray && ray.intersectPlane(onTable, cursor.position);
+  cursor.visible = Boolean(at) && !hovered && fromMiddle(at) < TABLE_RADIUS;
 }
 
 // ---- laptop
@@ -204,7 +399,17 @@ function mouseRay() {
   return raycaster.ray;
 }
 const readMouse = (event) => mouse.set(event.clientX / innerWidth * 2 - 1, 1 - event.clientY / innerHeight * 2);
-$('play').addEventListener('click', () => { $('play').blur(); setPlaying(true); });
+$('play').addEventListener('click', () => {
+  $('play').blur();
+  startAudio();
+  started = true;
+  setPlaying(true);
+});
+// Remembered for when there is a darker mode.
+try { $('dark').checked = localStorage.getItem('oh-crap-dark') === 'yes'; } catch { /* a browser that keeps nothing */ }
+$('dark').addEventListener('change', () => {
+  try { localStorage.setItem('oh-crap-dark', $('dark').checked ? 'yes' : 'no'); } catch { /* the same */ }
+});
 canvas.addEventListener('pointerdown', (event) => {
   readMouse(event);
   if (!playing) return;
@@ -219,7 +424,7 @@ canvas.addEventListener('pointermove', (event) => {
 });
 canvas.addEventListener('pointerup', (event) => {
   readMouse(event);
-  if (drag && !drag.far) press(mouseRay());
+  if (drag && !drag.far && !paused) press(mouseRay());
   drag = null;
 });
 canvas.addEventListener('pointercancel', () => { drag = null; });
@@ -264,7 +469,9 @@ const hands = [0, 1].map((index) => {
   space.addEventListener('disconnected', () => { hand.source = null; hand.down = {}; });
   space.addEventListener('selectstart', () => {
     pointing = hand;
-    if (press(handRay(hand))) vibrate(hand);
+    const answer = paused ? null : press(handRay(hand));
+    if (answer) vibrate(hand);
+    if (answer === 'no') setTimeout(() => vibrate(hand), 110);
   });
   return hand;
 });
@@ -331,12 +538,14 @@ if (!navigator.xr) {
   }).catch((error) => { $('status').textContent = `The headset check failed (${error.name}).`; });
 }
 $('enter-vr').addEventListener('click', async () => {
+  startAudio();
   try {
     await renderer.xr.setSession(await navigator.xr.requestSession('immersive-vr', { optionalFeatures: ['local-floor'] }));
   } catch (error) { $('status').textContent = `VR could not start: ${error.message}`; }
 });
 renderer.xr.addEventListener('sessionstart', () => {
   setPlaying(false);
+  started = true;
   tableWaits = true;
   // Holding the Meta button moves the middle of the room, so the table has to follow.
   const space = renderer.xr.getReferenceSpace();
@@ -349,9 +558,9 @@ renderer.xr.addEventListener('sessionend', () => {
 
 // ---- main loop
 function resetView() {
-  placeTable(0, 0.9, 0);
   camera.scale.set(1, 1, 1);
   camera.position.set(0, 2.4, 1.66);
+  placeTable(0, 0.9, 0);
   camera.lookAt(0, 0.86, 0.08);
   resize();
 }
@@ -377,13 +586,19 @@ function frame(milliseconds) {
   } else if (playing) {
     updateLaptop(dt);
     ray = mouseRay();
-  } else view.angle -= 0.12 * dt;     // the town turns slowly behind the menu
+  } else if (!started) view.angle -= 0.12 * dt; // the town turns slowly behind the menu
   placeTown();
-  showAim(ray);
   if (paused) {
     pauseSign.position.copy(table.position).setY(table.position.y + 0.35);
     pauseSign.lookAt(camera.position);
-  } else update(dt);
+  }
+  // Nobody dies while you are in a menu, the game's own or the headset's.
+  const session = renderer.xr.getSession();
+  const isAway = started && (renderer.xr.isPresenting ? session.visibilityState !== 'visible' : !playing);
+  const step = paused || isAway ? 0 : dt;
+  if (step) update(step);
+  showAim(paused ? null : ray);
+  show(step);
   renderer.render(scene, camera);
 }
 resetView();

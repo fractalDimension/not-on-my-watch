@@ -1,5 +1,5 @@
 'use strict';
-/* global THREE, TOWN, createRandom */
+/* global THREE, TOWN, createRandom, glowMaterial */
 // Turns a town's plan into shapes. Everything that stands still becomes one mesh, so it costs one draw call.
 
 const COLOURS = {
@@ -367,7 +367,7 @@ function disposeTown({ group }) {
   for (const part of group.children) {
     part.geometry.dispose();
     if (part.isInstancedMesh) part.dispose();
-    if (part.material !== townMaterial && part.material !== movingMaterial) part.material.dispose();
+    if (part.material !== townMaterial && part.material !== movingMaterial && part.material !== glowMaterial) part.material.dispose();
   }
   group.removeFromParent();
 }
@@ -435,7 +435,8 @@ function drawTraffic(traffic, group) {
     for (const { mesh, things } of cars) {
       things.forEach((car, i) => {
         turn.setFromEuler(angles.set(0, car.angle, 0));
-        mesh.setMatrixAt(i, matrix.compose(place.set(car.x, LAYER.paint + 0.01, car.z), turn, size));
+        const y = car.state === 'driving' ? LAYER.paint : LAYER.lot;
+        mesh.setMatrixAt(i, matrix.compose(place.set(car.x, y + 0.01, car.z), turn, size.setScalar(car.size)));
       });
       mesh.instanceMatrix.needsUpdate = true;
     }
@@ -443,10 +444,10 @@ function drawTraffic(traffic, group) {
       things.forEach((person, i) => {
         // They waddle: a lean to each side and a small hop with every step.
         const step = person.walking ? Math.sin(person.steps * 3) : 0;
-        turn.setFromEuler(angles.set(step * 0.16, person.angle, 0));
+        turn.setFromEuler(angles.set(step * 0.16, person.angle, person.lie * Math.PI / 2));
         const onRoad = person.walking && person.link.crossing >= 0;
-        const y = (onRoad ? LAYER.paint : LAYER.lot) + 0.01 + Math.abs(step) * 0.18;
-        mesh.setMatrixAt(i, matrix.compose(place.set(person.x, y, person.z), turn, size));
+        const y = (onRoad ? LAYER.paint : LAYER.lot) + 0.01 + Math.abs(step) * 0.18 + person.lift + Math.min(1, person.lie) * 0.45;
+        mesh.setMatrixAt(i, matrix.compose(place.set(person.x, y, person.z), turn, size.setScalar(person.size)));
       });
       mesh.instanceMatrix.needsUpdate = true;
     }

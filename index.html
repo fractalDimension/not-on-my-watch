@@ -9,7 +9,7 @@
   body { margin: 0; overflow: hidden; background: #1d2b45; color: #fff; font: 16px/1.5 system-ui, sans-serif; }
   canvas { position: fixed; inset: 0; }
   [hidden] { display: none !important; }
-  #menu { position: fixed; z-index: 1; top: 50%; left: 50%; transform: translate(-50%, -50%); padding: 28px; background: #141e32ee; border-radius: 12px; }
+  #menu { position: fixed; z-index: 1; top: 50%; left: 50%; transform: translate(-50%, -50%); padding: 20px 28px; max-width: 880px; box-sizing: border-box; max-height: 100vh; overflow: auto; background: #141e32ee; border-radius: 12px; }
   #help { margin: 0 0 16px; border-spacing: 0; }
   #help td, #help th { padding: 2px 24px 2px 0; text-align: left; font-weight: normal; }
   #help th { color: #9fb2d0; }
@@ -19,18 +19,20 @@
 <body>
 <main id="menu">
   <h1>Oh Crap</h1>
-  <p><span id="version">v0.3.1</span> · <span id="seed"></span></p>
+  <p><span id="version">v0.4.0</span> · <span id="seed"></span></p>
   <table id="help">
     <tr><th></th><th>Laptop</th><th>Quest 2</th></tr>
     <tr><td>Spin</td><td>drag, or Q and E</td><td>right stick, left and right</td></tr>
     <tr><td>Zoom</td><td>scroll, or R and F</td><td>right stick, up and down</td></tr>
     <tr><td>Slide</td><td>WASD or arrow keys</td><td>left stick</td></tr>
-    <tr><td>Choose</td><td>click</td><td>point and pull the trigger</td></tr>
+    <tr><td>Send</td><td>click the ambulance building or an ambulance, then an accident</td><td>the same, with the trigger</td></tr>
+    <tr><td>Throw a patient out</td><td>click the ambulance, then the boot</td><td>the same, with the trigger</td></tr>
     <tr><td>Pause</td><td>P</td><td>push a stick in</td></tr>
     <tr><td>New town</td><td>N</td><td>A</td></tr>
     <tr><td>Bring the table to you</td><td></td><td>B</td></tr>
     <tr><td>Menu</td><td>Esc</td><td>Meta button</td></tr>
   </table>
+  <p><label><input type="checkbox" id="dark"> Darker mode (coming later: it changes nothing yet)</label></p>
   <button id="play">Play with mouse and keyboard</button>
   <button id="enter-vr" disabled>Enter VR</button>
   <p id="status" role="status">Checking for a headset…</p>
@@ -38,7 +40,9 @@
 <script src="vendor/three.min.js"></script>
 <script src="town.js"></script>
 <script src="traffic.js"></script>
+<script src="rescue.js"></script>
 <script src="draw.js"></script>
+<script src="draw-rescue.js"></script>
 <script src="game.js"></script>
 </body>
 </html>

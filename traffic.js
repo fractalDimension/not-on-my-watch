@@ -23,6 +23,10 @@ const TRAFFIC = {
   walkOffset: [3.8, 4.8], // from the middle of the road: on the pavement, and on the crossing's stripes
   patience: 3,         // after this long at the kerb, cars let a pedestrian go first
   newWayAfter: 1.5,    // a car whose road ahead is full tries another way
+  aside: 0.85,         // how far cars pull over for an ambulance
+  asideRange: 17,
+  asideSpeed: 4,
+  wreckOffset: 3.75,   // half on the pavement, so that traffic gets past
 };
 
 // ---- the network: one lane each way on every road, the turns between them, and the pavements
@@ -30,14 +34,14 @@ function createNetwork(town) {
   const { nodes, edges } = town;
   const lanes = [];
   // Crossing edge * 2 is at the road's end a, and edge * 2 + 1 at its end b.
-  const crossings = edges.flatMap((edge) => [edge.a, edge.b].map((node) => ({ node, edge: edge.id, people: 0, cars: 0, wait: 0 })));
+  const crossings = edges.flatMap((edge) => [edge.a, edge.b].map((node) => ({ node, edge: edge.id, people: 0, cars: 0, wait: 0, siren: false })));
   for (const edge of edges) {
     for (const [from, to, first, last] of [[edge.a, edge.b, 0, 1], [edge.b, edge.a, 1, 0]]) {
       lanes.push({
         id: lanes.length, edge: edge.id, from, to, length: edge.length,
         dx: (nodes[to].x - nodes[from].x) / edge.length, dz: (nodes[to].z - nodes[from].z) / edge.length,
         crossingIn: edge.id * 2 + last, crossingOut: edge.id * 2 + first, // the ones it meets when leaving and entering
-        turns: [], cars: [],
+        turns: [], cars: [], wrecks: [],
       });
     }
   }
@@ -47,7 +51,10 @@ function createNetwork(town) {
       lane.turns.push(createTurn(lane, next, nodes));
     }
   }
-  const junctions = nodes.map((node) => ({ busy: null, shared: node.edges.length > 2, waiting: [] }));
+  const junctions = nodes.map((node) => ({
+    busy: null, shared: node.edges.length > 2, waiting: [],
+    inside: 0, siren: false, ambulance: null, // cars on their way through; an ambulance is near; the one that has it
+  }));
   return { lanes, crossings, junctions, corners: createCorners(town) };
 }
 
@@ -124,41 +131,49 @@ function createTraffic(town, seed = town.seed) {
     const car = {
       id, look: random(), paint: random(), lane, s: random.range(TRAFFIC.clearOfCrossing, lane.length - TRAFFIC.stopLine - TRAFFIC.carLength / 2),
       v: 0, turn: random.pick(lane.turns), going: false, holdsIn: null, holdsOut: null, wait: 0, x: 0, z: 0, angle: 0,
+      state: 'driving', size: 1, aside: 0, reckless: null, // reckless: the person it is about to run over
     };
     lane.cars.push(car);
     placeCar(car, town.nodes);
     return car;
   });
-  const people = Array.from({ length: TRAFFIC.people }, (_, id) => {
+  // Everyone on foot, and then one driver for each car, who stays out of sight until thrown out of an ambulance.
+  const people = Array.from({ length: TRAFFIC.people + cars.length }, (_, id) => {
     const from = random.integer(0, network.corners.length - 1);
     const person = {
       id, look: random(), paint: random(), from, link: null, at: 0, length: 0, side: random.range(...TRAFFIC.walkOffset),
       speed: random.range(...TRAFFIC.walkSpeed), steps: random() * 10, walking: false, wait: 0, x: 0, z: 0, angle: 0,
+      state: 'walking', size: 1, lift: 0, lie: 0, doomed: null,
     };
+    if (id >= TRAFFIC.people) {
+      cars[id - TRAFFIC.people].driver = person;
+      Object.assign(person, { state: 'gone', size: 0, isDriver: true });
+    }
     chooseWalk(person, network, random, -1);
     if (person.link.crossing < 0) { person.walking = true; person.at = random() * person.length; }
     placePerson(person, network);
     return person;
   });
-  return { town, network, cars, people, random };
+  // sirens: where the ambulances are; whoever runs them keeps this up to date.
+  return { town, network, cars, people, random, sirens: [], wrecks: [] };
 }
 
 function updateTraffic(traffic, dt) {
   const { network, cars, people } = traffic;
   for (const crossing of network.crossings) crossing.wait = 0;
   for (const person of people) {
-    if (!person.walking) {
+    if (person.state === 'walking' && !person.walking) {
       const crossing = network.crossings[person.link.crossing];
       crossing.wait = Math.max(crossing.wait, person.wait);
     }
   }
-  for (const car of cars) askToGo(car, traffic, dt);
+  for (const car of cars) if (car.state === 'driving') askToGo(car, traffic, dt);
   for (const junction of network.junctions) {
     for (const car of junction.waiting) if (canGo(car, network)) letGo(car, network);
     junction.waiting = junction.waiting.filter((car) => !car.going);
   }
-  for (const car of cars) driveCar(car, traffic, dt);
-  for (const person of people) walkPerson(person, traffic, dt);
+  for (const car of cars) if (car.state === 'driving') driveCar(car, traffic, dt);
+  for (const person of people) if (person.state === 'walking') walkPerson(person, traffic, dt);
 }
 
 // ---- cars
@@ -187,7 +202,10 @@ function hasRoom(lane) {
 function canGo(car, { lanes, crossings, junctions }) {
   const next = lanes[car.turn.to];
   const isFree = (crossing) => crossing.people === 0 && crossing.wait < TRAFFIC.patience;
-  return !junctions[car.lane.to].busy && isFree(crossings[car.lane.crossingIn]) && isFree(crossings[next.crossingOut]) && hasRoom(next);
+  const junction = junctions[car.lane.to];
+  if (junction.siren || junction.ambulance) return false;
+  if (car.reckless) return car.reckless.doomed.ready && !junction.busy && isFree(crossings[next.crossingOut]) && hasRoom(next);
+  return !junction.busy && isFree(crossings[car.lane.crossingIn]) && isFree(crossings[next.crossingOut]) && hasRoom(next);
 }
 
 function letGo(car, { lanes, crossings, junctions }) {
@@ -199,11 +217,13 @@ function letGo(car, { lanes, crossings, junctions }) {
   car.holdsIn.cars++;
   car.holdsOut.cars++;
   car.going = true;
+  junction.inside++;
   car.wait = 0;
   next.cars.push(car);
 }
 
-function driveCar(car, { town, network, random }, dt) {
+function driveCar(car, traffic, dt) {
+  const { town, network, random } = traffic;
   const { speed, turnSpeed, speedUp, slowDown, stopLine, carLength, carGap } = TRAFFIC;
   const line = lineFor(car);
   let room = Infinity;       // how far it may go
@@ -217,13 +237,21 @@ function driveCar(car, { town, network, random }, dt) {
     if (ahead && ahead.lane === next) room = Math.min(room, line - car.s + car.turn.length + ahead.s - stopLine - carLength - carGap);
     if (!car.turn.straight) limit = Math.sqrt(turnSpeed * turnSpeed + 2 * slowDown * Math.max(0, line - car.s));
   }
+  // Pull over and slow down for an ambulance, but not into a wreck.
+  const near = traffic.sirens.some((siren) => Math.hypot(siren.x - car.x, siren.z - car.z) < TRAFFIC.asideRange);
+  const blocked = car.lane.wrecks.some((wreck) => wreck.s - car.s < 7.5 && wreck.s - car.s > -5);
+  const target = near && !blocked && !car.reckless ? TRAFFIC.aside : 0;
+  car.aside += Math.max(-2.5 * dt, Math.min(2.5 * dt, target - car.aside));
+  if (near && !car.going) limit = Math.min(limit, TRAFFIC.asideSpeed);
   room = Math.max(0, room);
-  car.v = Math.min(car.v + speedUp * dt, speed, limit, Math.sqrt(2 * slowDown * room));
+  const slower = car.v - 2 * slowDown * dt; // nobody stops dead when a limit drops
+  car.v = Math.min(car.v + speedUp * dt, speed, Math.max(limit, slower), Math.sqrt(2 * slowDown * room));
   car.s += Math.min(car.v * dt, room);
 
   if (car.going && car.s >= line + car.turn.length) { // round the corner, onto the next lane
     const junction = network.junctions[car.lane.to];
     if (junction.busy === car) junction.busy = null;
+    junction.inside--;
     car.holdsIn.cars--;
     car.holdsIn = null;
     car.s += stopLine - line - car.turn.length;
@@ -247,9 +275,58 @@ function placeCar(car, nodes) {
     at = pointOnTurn(car.turn, Math.min(1, past / car.turn.length));
     ({ dx, dz } = at);
   } else at = pointOnLane(car.lane, car.s, nodes);
-  car.x = at.x;
-  car.z = at.z;
+  const length = Math.hypot(dx, dz);
+  car.x = at.x - dz / length * car.aside;
+  car.z = at.z + dx / length * car.aside;
   car.angle = Math.atan2(-dz, dx); // a turn about the y axis, for a shape that looks along x
+}
+
+// ---- when things go wrong. These only take cars and people out of the traffic and put them back.
+const isOnOpenRoad = (car) => car.state === 'driving' && !car.going && !car.holdsOut && !car.reckless
+  && car.s >= TRAFFIC.clearOfCrossing && car.s <= stopFor(car) + 0.2;
+
+// The car keeps its place in the lane until it lies at the kerb, so that nobody drives into it meanwhile.
+function startCrash(traffic, car) {
+  const junction = traffic.network.junctions[car.lane.to];
+  junction.waiting = junction.waiting.filter((other) => other !== car);
+  Object.assign(car, { state: 'crashing', v: 0 });
+}
+
+function endCrash(traffic, car) {
+  car.state = 'wrecked';
+  car.lane.cars.splice(car.lane.cars.indexOf(car), 1);
+  car.lane.wrecks.push(car);
+  traffic.wrecks.push(car);
+}
+
+function removeWreck(traffic, car) {
+  car.state = 'gone';
+  car.lane.wrecks = car.lane.wrecks.filter((other) => other !== car);
+  traffic.wrecks = traffic.wrecks.filter((other) => other !== car);
+}
+
+// Puts a car that is gone on an empty lane. False when there is none right now.
+function returnCar({ town, network, random }, car) {
+  const free = network.lanes.filter((lane) => !lane.cars.length && !lane.wrecks.length && !network.crossings[lane.crossingOut].cars);
+  if (!free.length) return false;
+  const lane = random.pick(free);
+  Object.assign(car, {
+    lane, s: random.range(TRAFFIC.clearOfCrossing, stopFor({ lane })), v: 0, turn: random.pick(lane.turns), wait: 0, aside: 0, state: 'driving',
+  });
+  lane.cars.push(car);
+  placeCar(car, town.nodes);
+  return true;
+}
+
+function stopWalking({ network }, person) {
+  if (person.walking && person.link.crossing >= 0) network.crossings[person.link.crossing].people--;
+  Object.assign(person, { state: 'down', walking: false });
+}
+
+function returnPerson({ network, random }, person, corner = random.integer(0, network.corners.length - 1)) {
+  Object.assign(person, { state: 'walking', from: corner, lift: 0, lie: 0 });
+  chooseWalk(person, network, random, -1);
+  placePerson(person, network);
 }
 
 // ---- pedestrians
@@ -266,13 +343,20 @@ function chooseWalk(person, { corners }, random, cameFrom) {
   person.walking = person.link.crossing < 0;
 }
 
-function walkPerson(person, { network, random }, dt) {
+function walkPerson(person, { network, random, wrecks }, dt) {
   if (!person.walking) {
     const crossing = network.crossings[person.link.crossing];
     person.wait += dt;
-    if (crossing.cars > 0) return;
+    if (crossing.cars > 0 || crossing.siren) return;
     crossing.people++;
     person.walking = true;
+  }
+  if (person.doomed) { // stops in front of the car that won't stop, and stares at it
+    person.at = Math.min(person.at + person.speed * dt, person.doomed.at);
+    person.doomed.ready = person.at === person.doomed.at;
+    if (!person.doomed.ready) person.steps += person.speed * dt;
+    placePerson(person, network);
+    return;
   }
   person.at += person.speed * dt;
   person.steps += person.speed * dt;
@@ -283,6 +367,19 @@ function walkPerson(person, { network, random }, dt) {
     chooseWalk(person, network, random, cameFrom);
   }
   placePerson(person, network);
+  for (const wreck of wrecks) stepAround(person, wreck);
+}
+
+// Over the lawn past a car that lies across the pavement.
+function stepAround(person, wreck) {
+  const { dx, dz } = wreck.lane;
+  const [x, z] = [person.x - wreck.x, person.z - wreck.z];
+  const along = Math.abs(x * dx + z * dz);
+  const outward = -x * dz + z * dx;
+  if (along > 4 || Math.abs(outward) > 1.6) return;
+  const push = Math.max(0, 1.5 - outward) * Math.min(1, (4 - along) / 1.4);
+  person.x -= dz * push;
+  person.z += dx * push;
 }
 
 function placePerson(person, { corners }) {
@@ -295,4 +392,7 @@ function placePerson(person, { corners }) {
   person.angle = Math.atan2(-(bz - az), bx - ax);
 }
 
-if (typeof module !== 'undefined') module.exports = { TRAFFIC, createNetwork, createTraffic, updateTraffic };
+if (typeof module !== 'undefined') module.exports = {
+  TRAFFIC, createNetwork, createTraffic, updateTraffic, pointOnLane, stopFor, lineFor, isOnOpenRoad,
+  startCrash, endCrash, removeWreck, returnCar, stopWalking, returnPerson,
+};
