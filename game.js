@@ -1,12 +1,13 @@
 'use strict';
 /* global THREE, createTown, drawTown, disposeTown, tableEdge, createTraffic, updateTraffic, drawTraffic,
-   RESCUE, createRescue, updateRescue, isOpen, countFree, canCommand, sendAmbulance, redirectAmbulance, dropPatient, createPath, whereIs,
-   nextFree, statusOf, COLOURS, drawRescue, createMarkers, createPicture, paintBoot, paintCounter, paintBadge, paintSlot */
+   createRescue, updateRescue, isOpen, countFree, canCommand, sendAmbulance, redirectAmbulance, dropPatient, createPath, whereIs,
+   nextFree, statusOf, COLOURS, drawRescue, createMarkers, createPicture, paintBoot, paintCounter, paintBadge, paintSlot,
+   paintResult, paintGoal, paintPoints, paintButton, paintHint, chooseHint, TOWN_SIZES, levelAt, multiplierFor, starsFor, freshSave, readSave, finishLevel */
 
 const TABLE_RADIUS = 0.95;  // metres
 const TABLE_AWAY = 1.4;     // metres from your head to the middle of the table in a headset
-const UNIT = 0.01;          // metres for one town unit when zoomed out: the whole town just fits the table
-const MAX_ZOOM = 4;
+const TOWN_WIDTH = 0.666;   // metres from the middle to the edge of a town when zoomed out: it just fits the table
+const CLOSEST = 0.04;       // metres for one town unit when zoomed in, for towns of every size
 const SPIN_SPEED = 1.4;     // radians per second with the stick pushed all the way
 const ZOOM_SPEED = 1.1;     // at this rate it takes about 1.3 s from one limit to the other
 const SLIDE_SPEED = 0.8;    // metres of table per second
@@ -17,6 +18,13 @@ const AIM_HELP = 0.06;      // metres around a target that still count as pointi
 const $ = (id) => document.getElementById(id);
 const options = new URLSearchParams(location.search);
 const clamp = THREE.MathUtils.clamp;
+
+// ---- what is kept in this browser between visits
+let save = freshSave();
+try { save = readSave(localStorage.getItem('oh-crap-save')); } catch { /* a browser that keeps nothing */ }
+function keep() {
+  try { localStorage.setItem('oh-crap-save', JSON.stringify(save)); } catch { /* the same */ }
+}
 
 // ---- renderer. The scale is for the Quest 2; ?scale=1 goes back to the browser's own size.
 const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -61,8 +69,8 @@ scene.add(floor);
 // The board behind the table: people saved and lost, and below that a place for each ambulance.
 const board = new THREE.Group();
 scene.add(board);
-const counter = createPicture(board, 0.5, 0.143, 512, paintCounter);
-counter.mesh.position.y = 0.15;
+const counter = createPicture(board, 0.8, 0.2, 1024, paintCounter);
+counter.mesh.position.y = 0.18;
 const slots = COLOURS.fleet.map(() => createPicture(board, 0.25, 0.13, 256, paintSlot));
 
 function placeTable(x, y, z) {
@@ -86,13 +94,29 @@ let traffic = null;
 let rescue = null;
 let rescuePicture = null;
 let showTraffic = null;     // moves the drawn cars and people to where the traffic says they are
-function newTown(seed) {
+let unit = 0.01;            // metres for one town unit when zoomed out; bigger in small towns
+let maxZoom = 4;
+let phase = 'idle';         // idle: a town behind the menu, playing, or over: the result is showing
+let number = 1;             // of the level
+let seed = 0;               // of its town
+let attempt = 0;
+let broughtAlong = 0;       // the score from the levels before
+
+// A level's own town, ready to play. The same seed gives the same town, but not the same accidents.
+function openLevel(newNumber, newSeed, newPhase) {
   if (drawn) disposeTown(drawn);
-  town = createTown(seed);
+  [number, seed, phase] = [newNumber, newSeed, newPhase];
+  attempt++;
+  broughtAlong = save.carry[number] || 0;
+  const level = levelAt(number);
+  const size = TOWN_SIZES[level.blocks];
+  town = createTown(seed, size);
+  unit = TOWN_WIDTH / (town.half + 6.6);
+  maxZoom = CLOSEST / unit;
   drawn = drawTown(town);
-  traffic = createTraffic(town);
+  traffic = createTraffic(town, seed + attempt, size);
   showTraffic = drawTraffic(traffic, drawn.group);
-  rescue = createRescue(town, traffic);
+  rescue = createRescue(town, traffic, seed + attempt * 7, level, broughtAlong);
   rescuePicture = drawRescue(rescue, drawn.group, drawn.bases.ambulance);
   scene.add(drawn.group);
   setPaused(false);
@@ -101,9 +125,10 @@ function newTown(seed) {
   view.slide.set(0, 0);
   select(null);
   hovered = null;
-  Object.assign(marks, { hint: 0, refuse: 0, way: null });
+  Object.assign(marks, { hint: 0, refuse: 0, way: null, haunt: 0 });
+  goalShows = phase === 'playing' ? 4 : 0;
+  goalSign.set(number, level.goal);
   placeTown();
-  $('seed').textContent = `Town ${seed}`;
 }
 const randomSeed = () => Math.floor(Math.random() * 100000);
 
@@ -113,7 +138,7 @@ function placeTown() {
   view.focus.x = clamp(view.focus.x, -reach, reach);
   view.focus.y = clamp(view.focus.y, -reach, reach);
   const { group } = drawn;
-  const size = UNIT * view.zoom;
+  const size = unit * view.zoom;
   group.scale.setScalar(size);
   group.rotation.y = view.angle;
   group.position.set(-view.focus.x, 0, -view.focus.y).multiplyScalar(size).applyAxisAngle(group.up, view.angle).add(table.position);
@@ -125,7 +150,7 @@ function placeTown() {
 
 // Metres on the table, seen by the player: right and away. facing is where the player looks.
 function slideBy(right, away, facing) {
-  const size = UNIT * view.zoom;
+  const size = unit * view.zoom;
   const angle = facing - view.angle;
   view.focus.x += (right * Math.cos(angle) - away * Math.sin(angle)) / size;
   view.focus.y += (-right * Math.sin(angle) - away * Math.cos(angle)) / size;
@@ -139,12 +164,12 @@ function steer(dt, { spin, zoom, right, away }, facing) {
   view.slide.x += (right - view.slide.x) * follow;
   view.slide.y += (away - view.slide.y) * follow;
   view.angle -= view.spin * SPIN_SPEED * dt;
-  view.zoom = clamp(view.zoom * Math.exp(view.grow * ZOOM_SPEED * dt), 1, MAX_ZOOM);
+  view.zoom = clamp(view.zoom * Math.exp(view.grow * ZOOM_SPEED * dt), 1, maxZoom);
   slideBy(view.slide.x * SLIDE_SPEED * dt, view.slide.y * SLIDE_SPEED * dt, facing);
 }
 
 // ---- markers above the accidents. One that is out of view waits at the edge of the table and points the way.
-const markers = createMarkers(scene, RESCUE.mostOpen + 5);
+const markers = createMarkers(scene, 18);
 const boot = createPicture(scene, 0.09, 0.09, 128, paintBoot);
 boot.set('boot');
 boot.mesh.visible = false;
@@ -154,14 +179,99 @@ const badges = COLOURS.fleet.map(() => {
   scene.add(pole);
   return { ...badge, pole, foot: new THREE.Vector3(), order: 0, size: 0 };
 });
+// Signs that hang over the table: the goal when a level starts, the result at its end, and points for a rescue.
+function createSign(wide, high, pixels, paint) {
+  const sign = createPicture(scene, wide, high, pixels, paint);
+  sign.mesh.material.depthTest = false; // in front of everything
+  sign.mesh.renderOrder = 8;
+  sign.mesh.visible = false;
+  return sign;
+}
+const goalSign = createSign(0.46, 0.161, 640, paintGoal);
+const resultSign = createSign(0.54, 0.45, 768, paintResult);
+const pointSign = createSign(0.22, 0.055, 512, paintPoints);
+const hintSign = createSign(0.13, 0.156, 256, paintHint);
+const buttons = ['retry', 'town', 'next'].map((kind) => ({ kind, ...createSign(0.13, 0.13, 128, paintButton) }));
+let goalShows = 0;          // seconds that the goal and the points stay
+let pointsShow = 0;
+
+function showSigns(dt) {
+  goalShows = Math.max(0, goalShows - dt);
+  pointsShow = Math.max(0, pointsShow - dt);
+  const above = (sign, height, right = 0) => {
+    sign.mesh.position.copy(table.position).addScaledVector(toRight, right).y += height;
+    sign.mesh.quaternion.copy(facingYou(sign.mesh.position));
+  };
+  goalSign.mesh.visible = goalShows > 0;
+  above(goalSign, 0.36);
+  goalSign.mesh.scale.setScalar(Math.min(1, goalShows * 4, (4 - goalShows) * 5 + 0.01));
+  pointSign.mesh.visible = pointsShow > 0;
+  if (pointsShow > 0) {
+    const { lot } = drawn.bases.ambulance;
+    inTown(lot.x, 8, lot.z, pointSign.mesh.position).y += 0.05 + (1.6 - pointsShow) * 0.06;
+    pointSign.mesh.quaternion.copy(facingYou(pointSign.mesh.position));
+  }
+  const isOver = phase === 'over';
+  resultSign.mesh.visible = isOver;
+  above(resultSign, 0.52);
+  const shown = buttons.filter(({ kind }) => isOver && (kind !== 'next' || rescue.outcome === 'won') && (kind !== 'town' || rescue.outcome === 'failed'));
+  for (const button of buttons) button.mesh.visible = shown.includes(button);
+  shown.forEach((button, i) => {
+    const isLit = Boolean(hovered) && hovered.thing === button.kind;
+    button.set(button.kind, isLit);
+    button.mesh.scale.setScalar(isLit ? 1.15 : 1);
+    above(button, 0.17, (i - (shown.length - 1) / 2) * 0.18);
+  });
+  showHint();
+}
+
+// ---- hints for new players
+let turned = 0;             // how far they have spun and zoomed since the hint appeared
+let zoomed = 0;
+const lastView = { angle: 0, zoom: 1 };
+function learn(lesson) {
+  if (save.done[lesson]) return;
+  save.done[lesson] = true;
+  keep();
+}
+function showHint() {
+  // Spinning by hand counts, the menu's own slow spin doesn't.
+  if (phase === 'playing') {
+    turned += Math.abs(view.angle - lastView.angle);
+    zoomed += Math.abs(Math.log(view.zoom / lastView.zoom));
+    if (turned > 0.7) learn('spin');
+    if (zoomed > 0.35) learn('zoom');
+  }
+  Object.assign(lastView, { angle: view.angle, zoom: view.zoom });
+  const hint = phase === 'playing' && !paused ? chooseHint(rescue, selected, save.done, number) : null;
+  const isShown = Boolean(hint) && (hint.at !== null || goalShows <= 0); // one sign at a time in the middle
+  hintSign.mesh.visible = isShown;
+  if (!isShown) return;
+  const { position } = hintSign.mesh;
+  const isPress = hint.at !== null;
+  hintSign.set(isPress ? 'press' : hint.lesson, renderer.xr.isPresenting);
+  if (!isPress) position.copy(table.position).y += 0.32;
+  else {
+    const marker = markers.find(({ accident }) => accident === hint.at);
+    const badge = badges[rescue.ambulances.indexOf(hint.at)];
+    if (hint.at === 'base') inTown(drawn.bases.ambulance.lot.x, 7, drawn.bases.ambulance.lot.z, position).y += 0.015;
+    else if (hint.at === 'boot') position.copy(boot.mesh.position).y += 0.045;
+    else if (marker) position.copy(marker.face.position).y += marker.size;
+    else if (badge && badge.mesh.visible) position.copy(badge.mesh.position).y += badge.size;
+    else slots[rescue.ambulances.indexOf(hint.at)].mesh.getWorldPosition(position).y += 0.05;
+    position.y += 0.08 + Math.abs(Math.sin(performance.now() / 260)) * 0.03;
+  }
+  hintSign.mesh.quaternion.copy(facingYou(position));
+}
+
 const inTown = (x, y, z, target = new THREE.Vector3()) => target.set(x, y, z).applyMatrix4(drawn.group.matrixWorld);
 const fromMiddle = (point) => Math.hypot(point.x - table.position.x, point.z - table.position.z);
 const toRight = new THREE.Vector3();
 
 function showMarkers() {
   // While someone is being loaded, the ambulance's badge says so.
-  const shown = rescue.accidents.filter(isOpen);
-  const size = 0.036 * Math.pow(view.zoom, 0.35);
+  const shown = phase === 'playing' ? rescue.accidents.filter(isOpen) : [];
+  const size = 0.036 * Math.pow(view.zoom * unit / 0.01, 0.35);
   toRight.set(1, 0, 0).applyQuaternion(camera.quaternion).setY(0).normalize();
   markers.forEach((marker, i) => {
     const accident = shown[i] || null;
@@ -198,7 +308,7 @@ function showMarkers() {
   badges.forEach((badge, i) => {
     const ambulance = rescue.ambulances[i];
     const { mesh, pole, foot } = badge;
-    mesh.visible = Boolean(ambulance) && ambulance.state !== 'base' && fromMiddle(inTown(ambulance.x, 2, ambulance.z, foot)) < TABLE_RADIUS;
+    mesh.visible = phase === 'playing' && Boolean(ambulance) && ambulance.state !== 'base' && fromMiddle(inTown(ambulance.x, 2, ambulance.z, foot)) < TABLE_RADIUS;
     pole.visible = mesh.visible;
     if (!mesh.visible) return;
     const isMarked = ambulance === selected || (hovered && hovered.thing === ambulance);
@@ -232,7 +342,7 @@ function showMarkers() {
     pole.lookAt(foot);         // a mesh looks along +z, and the stick lies along -z
     pole.scale.set(0.0022, 0.0022, -face.position.distanceTo(foot));
   }
-  board.visible = started;
+  board.visible = phase === 'playing'; // the result sign says it all afterwards
   board.quaternion.copy(facingYou(board.position));
   board.updateMatrixWorld(true);
   slots.forEach((slot, i) => {
@@ -243,15 +353,15 @@ function showMarkers() {
     const isLit = ambulance === selected || (hovered && hovered.thing === ambulance);
     slot.set(statusOf(ambulance), i, ambulance.goal && isOpen(ambulance.goal) ? Math.ceil(ambulance.goal.left) : -1, Boolean(isLit));
   });
-  boot.mesh.visible = Boolean(selected) && selected.state === 'carrying';
+  boot.mesh.visible = phase === 'playing' && Boolean(selected) && selected.state === 'carrying';
   if (boot.mesh.visible) {
     // Above the badge, or above its place on the board when the ambulance is out of view.
     const { mesh } = badges[selected.id].mesh.visible ? badges[selected.id] : slots[selected.id];
-    mesh.getWorldPosition(boot.mesh.position).y += mesh.visible && mesh.parent === scene ? 0.06 + badges[selected.id].size : 0.11;
+    mesh.getWorldPosition(boot.mesh.position).y += mesh.parent === scene ? 0.06 + badges[selected.id].size : 0.11;
     boot.mesh.scale.setScalar(hovered && hovered.type === 'boot' ? 1.25 : 1);
     boot.mesh.quaternion.copy(facingYou(boot.mesh.position));
   }
-  counter.set(rescue.saved, rescue.lost);
+  counter.set(number, Math.round(rescue.health * 100) / 100, rescue.score, multiplierFor(rescue.streak), rescue.saved, rescue.settings.goal, rescue.lost);
 }
 const looker = new THREE.Object3D();
 function facingYou(position) {
@@ -284,6 +394,10 @@ function findTarget(ray) {
     const score = miss - radius / 2 - ease;
     if (score < nearest) { nearest = score; best = { type, thing }; }
   };
+  if (phase !== 'playing') {
+    for (const { kind, mesh } of buttons) if (mesh.visible) consider('button', kind, mesh.position, 0.065);
+    return best;
+  }
   const unit = drawn.group.scale.x;
   const { lot, centre } = drawn.bases.ambulance;
   if (fromMiddle(inTown(centre.x, centre.y, centre.z, spot)) < TABLE_RADIUS) consider('base', 'base', spot, (lot.x1 - lot.x0) / 2 * unit);
@@ -316,11 +430,18 @@ function press(ray) {
   const was = selected;
   if (!target) { select(null); return was ? 'yes' : null; }
   const { type, thing } = target;
-  if (type === 'boot') { dropPatient(rescue, thing); select(null); return 'yes'; }
+  if (type === 'button') {
+    play('choose');
+    openLevel(thing === 'next' ? number + 1 : number, thing === 'retry' ? seed : randomSeed(), 'playing');
+    return 'yes';
+  }
+  if (type === 'boot') { dropPatient(rescue, thing); learn('boot'); select(null); return 'yes'; }
   if (type === 'accident') {
     if (!was) { marks.hint = 1.5; play('hint'); return 'no'; } // first choose who goes: they light up
     const isHome = was === 'base' || was.state === 'base';
+    const wasFull = !isHome && Boolean(was.patient);
     const went = isHome ? sendAmbulance(rescue, thing, was === 'base' ? undefined : was) : redirectAmbulance(rescue, was, thing);
+    if (went) learn(isHome ? 'send' : wasFull ? 'boot' : 'redirect');
     select(null);
     return went ? 'yes' : 'no';
   }
@@ -342,8 +463,35 @@ for (const x of [-0.045, 0.045]) {
 pauseSign.visible = false;
 scene.add(pauseSign);
 function setPaused(on) {
+  if (on && phase !== 'playing') return;
   paused = on;
   pauseSign.visible = on;
+}
+
+// ---- another town for the same level: hold the button for a second, because it ends the one you're in.
+const HOLD = 1;
+let held = 0;
+const holdBar = new THREE.Group();
+const [holdBack, holdFill] = [0x141e32, 0xffd23f].map((color, i) => {
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(0.3, 0.035), new THREE.MeshBasicMaterial({ color, depthTest: false }));
+  mesh.renderOrder = 9 + i;
+  holdBar.add(mesh);
+  return mesh;
+});
+holdBack.scale.set(1.06, 1.5, 1);
+holdBar.visible = false;
+scene.add(holdBar);
+function holdForTown(isDown, dt) {
+  if (!isDown || held < 0) { if (!isDown) held = 0; holdBar.visible = false; return; }
+  held += dt;
+  holdBar.visible = true;
+  holdBar.position.copy(table.position).y += 0.25;
+  holdBar.quaternion.copy(facingYou(holdBar.position));
+  holdFill.scale.x = Math.min(1, held / HOLD);
+  holdFill.position.x = (holdFill.scale.x - 1) * 0.15;
+  if (held < HOLD) return;
+  held = -1;                 // and not again until the button has been let go
+  openLevel(number, randomSeed(), 'playing');
 }
 
 // ---- sound: a few beeps for now. Browsers allow it only after a click.
@@ -362,6 +510,8 @@ const SOUNDS = {
   picked: ['sine', [[300, 620, 0, 0.14]]],
   dropped: ['sine', [[900, 160, 0, 0.45]]],
   saved: ['triangle', [[523, 523, 0, 0.1], [659, 659, 0.1, 0.1], [784, 784, 0.2, 0.22]]],
+  won: ['triangle', [[523, 523, 0, 0.12], [659, 659, 0.13, 0.12], [784, 784, 0.26, 0.12], [1047, 1047, 0.39, 0.45]]],
+  failed: ['sawtooth', [[392, 370, 0, 0.3], [370, 349, 0.32, 0.3], [349, 330, 0.64, 0.3], [330, 165, 0.96, 0.9]]],
   lost: ['sawtooth', [[330, 300, 0, 0.22], [294, 262, 0.24, 0.22], [247, 150, 0.48, 0.6]]],
 };
 function play(name, x = null, z = null) {
@@ -390,16 +540,36 @@ function play(name, x = null, z = null) {
 
 // ---- the game goes on
 let clock = 0;
-let started = false;        // until the first game, the town behind the menu has no accidents
 function update(dt) {
   clock += dt;
-  if (started) updateRescue(rescue, dt); else updateTraffic(traffic, dt);
+  if (phase === 'over') return; // everything stands still but the ghosts
+  if (phase === 'playing') updateRescue(rescue, dt); else updateTraffic(traffic, dt);
   for (const event of rescue.events.splice(0)) {
     const { x, z } = event.accident || event.ambulance || event;
     play(event.type, x, z);
     if (event.type === 'lost') rescuePicture.rise('ghost', x, z);
-    if (event.type === 'saved') rescuePicture.rise('saved', x, z);
+    if (event.type === 'saved') {
+      rescuePicture.rise('saved', x, z);
+      pointSign.set(event.points, multiplierFor(rescue.streak - 1));
+      pointsShow = 1.6;
+    }
   }
+  if (rescue.outcome) endLevel();
+}
+
+function endLevel() {
+  phase = 'over';
+  const isWon = rescue.outcome === 'won';
+  const isBest = rescue.score > save.best;
+  if (isWon) finishLevel(save, number, rescue.score, rescue.lost);
+  else save.best = Math.max(save.best, rescue.score);
+  keep();
+  listLevels(isWon ? number + 1 : number);
+  resultSign.set(number, isWon ? starsFor(rescue.lost) : 0, rescue.score, rescue.saved, rescue.lost, isBest);
+  marks.haunt = isWon ? 0 : rescue.lost;
+  select(null);
+  goalShows = 0;
+  play(rescue.outcome);
 }
 
 // Draws everything as it is now, also during a pause. dt is 0 then.
@@ -410,7 +580,7 @@ function show(dt) {
   marks.hovered = hovered && hovered.thing;
   marks.hint = Math.max(0, marks.hint - dt);
   marks.refuse = Math.max(0, marks.refuse - dt);
-  marks.zoom = view.zoom;
+  marks.zoom = view.zoom * unit / 0.01;
   marks.facing = Math.atan2(-(camera.position.z - table.position.z), camera.position.x - table.position.x) - view.angle;
   // The way that they would take, while you point at an accident.
   if (selected && hovered && hovered.type === 'accident') {
@@ -423,6 +593,7 @@ function show(dt) {
   } else marks.way = null;
   rescuePicture.show(clock, dt, marks);
   showMarkers();
+  showSigns(dt);
   const { lamps, glow } = drawn.bases.ambulance;
   const first = Math.sin(clock * (selected === 'base' ? 20 : 4)) > 0;
   lamps[0].material.color.set(first ? 0xff2a3c : 0x5a1620);
@@ -453,12 +624,34 @@ function mouseRay() {
   return raycaster.ray;
 }
 const readMouse = (event) => mouse.set(event.clientX / innerWidth * 2 - 1, 1 - event.clientY / innerHeight * 2);
+// Goes on with the game that the menu interrupted, unless another level was picked.
+function begin() {
+  startAudio();
+  const picked = Number($('level').value);
+  if (phase === 'idle' || picked !== number) openLevel(picked, phase === 'idle' && picked === number ? seed : randomSeed(), 'playing');
+}
 $('play').addEventListener('click', () => {
   $('play').blur();
-  startAudio();
-  started = true;
+  begin();
   setPlaying(true);
 });
+$('level').addEventListener('change', () => {
+  if (phase === 'idle') openLevel(Number($('level').value), randomSeed(), 'idle');
+});
+$('hints').addEventListener('click', () => {
+  save.done = {};
+  [turned, zoomed] = [0, 0];
+  keep();
+  $('hints').textContent = 'Hints are back';
+});
+function listLevels(picked) {
+  $('level').replaceChildren(...Array.from({ length: save.reached }, (_, i) => {
+    const stars = save.stars[i + 1] || 0;
+    return new Option(`Level ${i + 1}${stars ? ` ${'★'.repeat(stars)}` : ''}`, i + 1);
+  }));
+  $('level').value = Math.min(picked, save.reached);
+  $('best').textContent = save.best ? ` · best score ${save.best}` : '';
+}
 // Remembered for when there is a darker mode.
 try { $('dark').checked = localStorage.getItem('oh-crap-dark') === 'yes'; } catch { /* a browser that keeps nothing */ }
 $('dark').addEventListener('change', () => {
@@ -486,12 +679,11 @@ canvas.addEventListener('wheel', (event) => {
   event.preventDefault();
   if (!playing) return;
   const pixels = event.deltaMode === 1 ? event.deltaY * 33 : event.deltaY; // Firefox counts lines
-  view.zoom = clamp(view.zoom * Math.exp(-clamp(pixels, -150, 150) * 0.0015), 1, MAX_ZOOM);
+  view.zoom = clamp(view.zoom * Math.exp(-clamp(pixels, -150, 150) * 0.0015), 1, maxZoom);
 }, { passive: false });
 document.addEventListener('keydown', (event) => {
   if (!playing || event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
   if (event.code === 'Escape') { setPlaying(false); return; }
-  if (event.code === 'KeyN') newTown(randomSeed());
   if (event.code === 'KeyP') setPaused(!paused);
   if (event.code.startsWith('Arrow')) event.preventDefault();
   keys.add(event.code);
@@ -507,6 +699,7 @@ function updateLaptop(dt) {
     right: down('KeyD', 'ArrowRight') - down('KeyA', 'ArrowLeft'),
     away: down('KeyW', 'ArrowUp') - down('KeyS', 'ArrowDown'),
   }, 0);
+  holdForTown(keys.has('KeyN'), dt);
 }
 
 // ---- headset. buttons: 0 trigger, 1 grip, 3 stick pushed in, 4 A or X, 5 B or Y. axes 2 and 3: the stick.
@@ -562,12 +755,13 @@ function updateHeadset(dt) {
     const y = pad.axes[3] || 0;
     const left = hand.source.handedness === 'left';
     const buttons = [['stick', 3, () => setPaused(!paused)]];
-    if (!left) buttons.push(['A', 4, () => newTown(randomSeed())], ['B', 5, bringTable]);
+    if (!left) buttons.push(['B', 5, bringTable]);
     for (const [name, i, run] of buttons) {
       const down = Boolean(pad.buttons[i] && pad.buttons[i].pressed);
       if (down && !hand.down[name]) { run(); vibrate(hand); }
       hand.down[name] = down;
     }
+    if (!left) holdForTown(Boolean(pad.buttons[4] && pad.buttons[4].pressed), dt);
     if (left) {
       input.right = soften(x);
       input.away = -soften(y);
@@ -599,7 +793,7 @@ $('enter-vr').addEventListener('click', async () => {
 });
 renderer.xr.addEventListener('sessionstart', () => {
   setPlaying(false);
-  started = true;
+  begin();
   tableWaits = true;
   // Holding the Meta button moves the middle of the room, so the table has to follow.
   const space = renderer.xr.getReferenceSpace();
@@ -640,7 +834,7 @@ function frame(milliseconds) {
   } else if (playing) {
     updateLaptop(dt);
     ray = mouseRay();
-  } else if (!started) view.angle -= 0.12 * dt; // the town turns slowly behind the menu
+  } else if (phase === 'idle') view.angle -= 0.12 * dt; // the town turns slowly behind the menu
   placeTown();
   if (paused) {
     pauseSign.position.copy(table.position).setY(table.position.y + 0.35);
@@ -648,7 +842,7 @@ function frame(milliseconds) {
   }
   // Nobody dies while you are in a menu, the game's own or the headset's.
   const session = renderer.xr.getSession();
-  const isAway = started && (renderer.xr.isPresenting ? session.visibilityState !== 'visible' : !playing);
+  const isAway = phase !== 'idle' && (renderer.xr.isPresenting ? session.visibilityState !== 'visible' : !playing);
   const step = paused || isAway ? 0 : dt;
   if (step) update(step);
   showAim(paused ? null : ray);
@@ -656,5 +850,8 @@ function frame(milliseconds) {
   renderer.render(scene, camera);
 }
 resetView();
-newTown(options.has('seed') ? Number(options.get('seed')) || 0 : randomSeed());
+const asked = Number(options.get('level'));   // ?level=7 opens a level that you haven't reached, to try it
+if (Number.isInteger(asked) && asked > 0) save.reached = Math.max(save.reached, Math.min(asked, 99));
+listLevels(asked > 0 ? asked : save.reached);
+openLevel(Number($('level').value), options.has('seed') ? Number(options.get('seed')) || 0 : randomSeed(), 'idle');
 renderer.setAnimationLoop(frame);

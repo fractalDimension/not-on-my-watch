@@ -13,13 +13,19 @@
   #help { margin: 0 0 16px; border-spacing: 0; }
   #help td, #help th { padding: 2px 24px 2px 0; text-align: left; font-weight: normal; }
   #help th { color: #9fb2d0; }
+  select { padding: 6px 10px; font: inherit; }
+  summary { cursor: pointer; }
+  #hints { padding: 6px 12px; }
   button { padding: 12px 20px; font: inherit; }
 </style>
 </head>
 <body>
 <main id="menu">
   <h1>Oh Crap</h1>
-  <p><span id="version">v0.4.1</span> · <span id="seed"></span></p>
+  <p><span id="version">v0.5.0</span><span id="best"></span></p>
+  <p><label>Start at <select id="level"></select></label></p>
+  <details>
+  <summary>All controls</summary>
   <table id="help">
     <tr><th></th><th>Laptop</th><th>Quest 2</th></tr>
     <tr><td>Spin</td><td>drag, or Q and E</td><td>right stick, left and right</td></tr>
@@ -28,10 +34,12 @@
     <tr><td>Send</td><td>click the ambulance building, an ambulance or its place on the board, then an accident</td><td>the same, with the trigger</td></tr>
     <tr><td>Throw a patient out</td><td>click the ambulance, then the boot</td><td>the same, with the trigger</td></tr>
     <tr><td>Pause</td><td>P</td><td>push a stick in</td></tr>
-    <tr><td>New town</td><td>N</td><td>A</td></tr>
+    <tr><td>Another town, same level</td><td>hold N</td><td>hold A</td></tr>
     <tr><td>Bring the table to you</td><td></td><td>B</td></tr>
     <tr><td>Menu</td><td>Esc</td><td>Meta button</td></tr>
   </table>
+  </details>
+  <p><button id="hints">Show the hints again</button></p>
   <p><label><input type="checkbox" id="dark"> Darker mode (coming later: it changes nothing yet)</label></p>
   <button id="play">Play with mouse and keyboard</button>
   <button id="enter-vr" disabled>Enter VR</button>
@@ -40,9 +48,11 @@
 <script src="vendor/three.min.js"></script>
 <script src="town.js"></script>
 <script src="traffic.js"></script>
+<script src="levels.js"></script>
 <script src="rescue.js"></script>
 <script src="draw.js"></script>
 <script src="draw-rescue.js"></script>
+<script src="hints.js"></script>
 <script src="game.js"></script>
 </body>
 </html>

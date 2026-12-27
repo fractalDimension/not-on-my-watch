@@ -254,6 +254,14 @@ function drawRescue(rescue, group, base) {
         }
       }
       while (rising.length && rising[0].age > 3.4) rising.shift();
+      // When a level is lost, everyone who was lost comes back to say what they think of it.
+      const haunt = Math.min(marks.haunt, 10);
+      for (let i = 0; i < haunt; i++) {
+        const angle = clock * 0.5 + i / haunt * Math.PI * 2;
+        const radius = town.half * 0.72;
+        pools.ghost.add(Math.cos(angle) * radius, 11 + Math.sin(clock * 3 + i * 2) * 1.5, Math.sin(angle) * radius,
+          { angle: marks.facing + Math.sin(clock * 5 + i) * 0.4, scale: 2.2 / marks.zoom });
+      }
       // Who is at home: one light each above the roof. They shake their heads when nobody is.
       const shake = marks.refuse > 0 ? Math.sin(marks.refuse * 40) * 0.9 : 0;
       rescue.ambulances.forEach((ambulance, i) => {
@@ -324,7 +332,9 @@ function createPicture(scene, wide, high, pixels, draw) {
       shown = values.join();
       const pen = page.getContext('2d');
       pen.clearRect(0, 0, page.width, page.height);
+      pen.save();              // so that one drawing's scale doesn't add to the next
       draw(pen, page.width, page.height, ...values);
+      pen.restore();
       texture.needsUpdate = true;
     },
   };
@@ -407,29 +417,126 @@ function paintBoot(pen, size) {
   for (const y of [32, 44, 56]) pen.fillRect(50 + (y - 32) / 3, y - 8, 18, 4);
 }
 
-function paintCounter(pen, wide, high, saved, lost) {
-  pen.fillStyle = '#141e32';
-  pen.beginPath();
-  pen.roundRect(4, 4, wide - 8, high - 8, high * 0.3);
-  pen.fill();
-  pen.font = `bold ${high * 0.62}px system-ui, sans-serif`;
+const HEART = 'M50 95 C-20 45 15 0 50 28 C85 0 120 45 50 95 Z';
+const GHOST = 'M10 100 V45 a40 40 0 0 1 80 0 V100 l-13 -12 l-13 12 l-14 -12 l-13 12 l-13 -12 z';
+const STAR = 'M50 2 L64 36 L99 38 L72 61 L81 96 L50 77 L19 96 L28 61 L1 38 L36 36 Z';
+// A picture of 100 by 100 with its top left corner at (x, y).
+function paintIcon(pen, path, x, y, size, colour) {
+  pen.save();
+  pen.translate(x, y);
+  pen.scale(size / 100, size / 100);
+  pen.fillStyle = colour;
+  pen.fill(new Path2D(path));
+  if (path === GHOST) {
+    pen.fillStyle = '#141e32';
+    pen.fillRect(32, 40, 10, 16);
+    pen.fillRect(58, 40, 10, 16);
+  }
+  pen.restore();
+}
+function paintText(pen, text, x, y, size, colour = '#fff', align = 'left') {
+  pen.font = `bold ${size}px system-ui, sans-serif`;
   pen.textBaseline = 'middle';
-  pen.save();
-  pen.translate(high * 0.35, high * 0.2);
-  pen.scale(high / 170, high / 170);
-  pen.fillStyle = '#ff6b8a';
-  pen.fill(new Path2D('M50 95 C-20 45 15 0 50 28 C85 0 120 45 50 95 Z'));
-  pen.restore();
-  pen.save();
-  pen.translate(wide * 0.52, high * 0.18);
-  pen.scale(high / 160, high / 160);
-  pen.fillStyle = '#dfe9ff';
-  pen.fill(new Path2D('M10 100 V45 a40 40 0 0 1 80 0 V100 l-13 -12 l-13 12 l-14 -12 l-13 12 l-13 -12 z'));
-  pen.fillStyle = '#141e32';
-  pen.fillRect(32, 40, 10, 16);
-  pen.fillRect(58, 40, 10, 16);
-  pen.restore();
-  pen.fillStyle = '#fff';
-  pen.fillText(saved, high * 1.12, high * 0.54);
-  pen.fillText(lost, wide * 0.52 + high * 0.78, high * 0.54);
+  pen.textAlign = align;
+  pen.fillStyle = colour;
+  pen.fillText(text, x, y);
+}
+function paintCard(pen, wide, high, colour = '#141e32', edge = null) {
+  pen.fillStyle = colour;
+  pen.beginPath();
+  pen.roundRect(5, 5, wide - 10, high - 10, 40);
+  pen.fill();
+  if (!edge) return;
+  pen.strokeStyle = edge;
+  pen.lineWidth = 8;
+  pen.stroke();
+}
+
+// 1024 by 256: the level, the health bar, and below them the score, the people saved out of the goal, and those lost.
+function paintCounter(pen, wide, high, number, health, score, multiplier, saved, goal, lost) {
+  paintCard(pen, wide, high);
+  pen.fillStyle = '#33456b';
+  pen.beginPath();
+  pen.roundRect(28, 28, 120, 88, 26);
+  pen.fill();
+  paintText(pen, number, 88, 75, 66, '#fff', 'center');
+  const colour = health > 0.6 ? '#4ddb74' : health > 0.3 ? '#ffb020' : '#ff4a3d';
+  pen.fillStyle = '#2a3246';
+  pen.beginPath();
+  pen.roundRect(250, 42, 736, 60, 30);
+  pen.fill();
+  if (health > 0) {
+    pen.fillStyle = colour;
+    pen.beginPath();
+    pen.roundRect(250, 42, Math.max(60, 736 * health), 60, 30);
+    pen.fill();
+  }
+  paintIcon(pen, HEART, 172, 30, 84, colour);
+  paintIcon(pen, STAR, 32, 148, 72, '#ffd23f');
+  paintText(pen, score, 118, 188, 70);
+  if (multiplier > 1) paintText(pen, `×${multiplier}`, 330, 188, 62, '#ffd23f');
+  paintStatus(pen, 520, 184, 84, 'carrying', '#4ddb74');
+  paintText(pen, `${saved}/${goal}`, 576, 188, 70);
+  paintIcon(pen, GHOST, 806, 146, 78, '#dfe9ff');
+  paintText(pen, lost, 902, 188, 70);
+}
+
+// 768 by 640. stars is 0 for a level that was not won.
+function paintResult(pen, wide, high, number, stars, score, saved, lost, isBest) {
+  paintCard(pen, wide, high, '#141e32', stars ? '#4ddb74' : '#ff4a3d');
+  paintText(pen, stars ? `Level ${number}` : 'Oh crap!', wide / 2, 88, 92, '#fff', 'center');
+  if (stars) for (let i = 0; i < 3; i++) paintIcon(pen, STAR, 170 + i * 150, 150 + (i === 1 ? -4 : 14), 130, i < stars ? '#ffd23f' : '#33405e');
+  else paintIcon(pen, GHOST, wide / 2 - 78, 150, 156, '#dfe9ff');
+  paintText(pen, score, wide / 2, 392, 116, isBest ? '#ffd23f' : '#fff', 'center');
+  if (isBest) for (const x of [70, wide - 142]) paintIcon(pen, STAR, x, 352, 72, '#ffd23f');
+  paintStatus(pen, 210, 536, 110, 'carrying', '#4ddb74');
+  paintText(pen, saved, 284, 542, 88);
+  paintIcon(pen, GHOST, 446, 486, 100, '#dfe9ff');
+  paintText(pen, lost, 566, 542, 88);
+}
+
+// 640 by 224: what this level asks for.
+function paintGoal(pen, wide, high, number, goal) {
+  paintCard(pen, wide, high, '#141e32', '#ffd23f');
+  paintText(pen, `Level ${number}`, 46, high / 2 + 4, 82);
+  paintStatus(pen, 446, high / 2, 104, 'carrying', '#4ddb74');
+  paintText(pen, goal, 514, high / 2 + 4, 88);
+}
+
+function paintPoints(pen, wide, high, points, multiplier) {
+  pen.lineWidth = 14;
+  pen.lineJoin = 'round';
+  pen.strokeStyle = '#141e32';
+  const text = multiplier > 1 ? `+${points}  ×${multiplier}` : `+${points}`;
+  pen.font = `bold ${high * 0.6}px system-ui, sans-serif`;
+  pen.textBaseline = 'middle';
+  pen.textAlign = 'center';
+  pen.strokeText(text, wide / 2, high / 2);
+  paintText(pen, text, wide / 2, high / 2, high * 0.6, '#ffd23f', 'center');
+}
+
+// retry: once more, town: another town, next: on to the next level.
+function paintButton(pen, size, _, kind, isLit) {
+  pen.scale(size / 100, size / 100);
+  pen.fillStyle = kind === 'next' ? '#2fae57' : '#33456b';
+  pen.strokeStyle = isLit ? '#fff' : '#141e32';
+  pen.lineWidth = 6;
+  pen.beginPath();
+  pen.arc(50, 50, 45, 0, 7);
+  pen.fill();
+  pen.stroke();
+  pen.fillStyle = pen.strokeStyle = '#fff';
+  pen.lineJoin = 'round';
+  if (kind === 'next') pen.fill(new Path2D('M38 26 L76 50 L38 74 Z'));
+  else if (kind === 'retry') {
+    pen.lineWidth = 9;
+    pen.beginPath();
+    pen.arc(50, 51, 21, -0.6, 4.4);
+    pen.stroke();
+    pen.fill(new Path2D('M42 14 L66 28 L43 43 Z'));
+  } else {
+    pen.fill(new Path2D('M22 76 V48 L36 36 L50 48 V76 Z M54 76 V30 H78 V76 Z'));
+    pen.fillStyle = '#33456b';
+    for (const [x, y] of [[60, 37], [69, 37], [60, 50], [69, 50], [32, 58]]) pen.fillRect(x, y, 5, 7);
+  }
 }

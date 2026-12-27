@@ -1,5 +1,5 @@
 'use strict';
-/* global TOWN, createRandom */
+/* global createRandom */
 // How cars and pedestrians move. No drawing here, so node can test it. Distances are in town units, times in seconds.
 //
 // Cars drive on the right. A car waits at the stop line until everything it needs is free at once: the junction,
@@ -94,8 +94,8 @@ function pointOnTurn({ start, bend, end }, t) {
 }
 
 // Every junction has four pavement corners. Corner node * 4 + i lies to the east if i has bit 1, to the south if bit 2.
-function createCorners({ nodes, edges }) {
-  const across = TOWN.blocks + 1;
+function createCorners({ nodes, edges, side }) {
+  const across = side + 1;
   const corners = [];
   for (const node of nodes) {
     const column = node.id % across;
@@ -123,11 +123,11 @@ function createCorners({ nodes, edges }) {
 }
 
 // ---- the traffic itself
-function createTraffic(town, seed = town.seed) {
+function createTraffic(town, seed = town.seed, { cars: carCount, people: walkers } = TRAFFIC) {
   const random = createRandom(seed + 3);
   const network = createNetwork(town);
   const { lanes } = network;
-  const cars = random.shuffle(lanes).slice(0, TRAFFIC.cars).map((lane, id) => {
+  const cars = random.shuffle(lanes).slice(0, carCount).map((lane, id) => {
     const car = {
       id, look: random(), paint: random(), lane, s: random.range(TRAFFIC.clearOfCrossing, lane.length - TRAFFIC.stopLine - TRAFFIC.carLength / 2),
       v: 0, turn: random.pick(lane.turns), going: false, holdsIn: null, holdsOut: null, wait: 0, x: 0, z: 0, angle: 0,
@@ -138,15 +138,15 @@ function createTraffic(town, seed = town.seed) {
     return car;
   });
   // Everyone on foot, and then one driver for each car, who stays out of sight until thrown out of an ambulance.
-  const people = Array.from({ length: TRAFFIC.people + cars.length }, (_, id) => {
+  const people = Array.from({ length: walkers + cars.length }, (_, id) => {
     const from = random.integer(0, network.corners.length - 1);
     const person = {
       id, look: random(), paint: random(), from, link: null, at: 0, length: 0, side: random.range(...TRAFFIC.walkOffset),
       speed: random.range(...TRAFFIC.walkSpeed), steps: random() * 10, walking: false, wait: 0, x: 0, z: 0, angle: 0,
       state: 'walking', size: 1, lift: 0, lie: 0, doomed: null,
     };
-    if (id >= TRAFFIC.people) {
-      cars[id - TRAFFIC.people].driver = person;
+    if (id >= walkers) {
+      cars[id - walkers].driver = person;
       Object.assign(person, { state: 'gone', size: 0, isDriver: true });
     }
     chooseWalk(person, network, random, -1);
@@ -239,7 +239,7 @@ function driveCar(car, traffic, dt) {
   }
   // Pull over and slow down for an ambulance, but not into a wreck.
   const near = traffic.sirens.some((siren) => Math.hypot(siren.x - car.x, siren.z - car.z) < TRAFFIC.asideRange);
-  const blocked = car.lane.wrecks.some((wreck) => wreck.s - car.s < 7.5 && wreck.s - car.s > -5);
+  const blocked = car.lane.wrecks.some((wreck) => wreck.s - car.s < carLength + 1.6 && wreck.s - car.s > -carLength - 0.3);
   const target = near && !blocked && !car.reckless ? TRAFFIC.aside : 0;
   car.aside += Math.max(-2.5 * dt, Math.min(2.5 * dt, target - car.aside));
   if (near && !car.going) limit = Math.min(limit, TRAFFIC.asideSpeed);

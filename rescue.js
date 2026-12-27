@@ -1,5 +1,5 @@
 'use strict';
-/* global TOWN, SERVICES, TRAFFIC, createRandom, updateTraffic, pointOnLane, stopFor, isOnOpenRoad, startCrash, endCrash,
+/* global SERVICES, SCORE, multiplierFor, TRAFFIC, createRandom, updateTraffic, pointOnLane, stopFor, isOnOpenRoad, startCrash, endCrash,
    removeWreck, returnCar, stopWalking, returnPerson */
 // Accidents, and the ambulances that you send to them. No drawing here, so node can play whole games.
 
@@ -12,6 +12,10 @@ const RESCUE = {
   spare: 18,               // and at least this much more than an ambulance needs from its base
   hitAndRun: 0.25,         // share of accidents; the rest are people on the pavement and cars
   onFoot: 0.4,
+  pairs: true,             // cars that are close crash into each other
+  burst: { chance: 0, size: [2, 2] }, // now and then several at once
+  burstGap: [0.7, 1.8],
+  goal: Infinity,          // people to save
   waitForHit: 8,           // how long to look out for someone to run over
   crashRange: 9,           // two cars this close crash into each other
   loading: 2,
@@ -109,7 +113,9 @@ function pointOnPath(town, { parts }, distance) {
 }
 
 // ---- the game
-function createRescue(town, traffic, seed = town.seed) {
+// level: whatever should differ from RESCUE. score: what you bring along.
+function createRescue(town, traffic, seed = town.seed, level = {}, score = 0) {
+  const settings = { ...RESCUE, ...level };
   const { base, dropoff } = town.services.ambulance;
   const place = (id) => {
     const lot = town.lots[id];
@@ -118,13 +124,14 @@ function createRescue(town, traffic, seed = town.seed) {
     return { edge, t: Math.abs(x - a.x) + Math.abs(z - a.z), x: lot.x, z: lot.z };
   };
   return {
-    town, traffic, random: createRandom(seed + 4), base: place(base), dropoff: place(dropoff),
-    ambulances: Array.from({ length: RESCUE.fleet }, (_, id) => ({
+    town, traffic, settings, random: createRandom(seed + 4), base: place(base), dropoff: place(dropoff),
+    ambulances: Array.from({ length: settings.fleet }, (_, id) => ({
       id, state: 'base', goal: null, patient: null, path: null, done: 0, v: 0, wait: 0, side: 0, holds: null,
       x: 0, z: 0, angle: 0, dx: 1, dz: 0,
     })),
     accidents: [], repairs: [], wantsHit: null,
-    next: RESCUE.first, clock: 0, nextId: 0, saved: 0, lost: 0,
+    next: settings.first, burst: 0, clock: 0, nextId: 0, saved: 0, lost: 0,
+    health: 1, score, streak: 0, outcome: null, // then 'won' or 'failed'
     events: [],            // what happened since the last look, for pictures and sounds; the reader empties it
   };
 }
@@ -155,12 +162,21 @@ function updateRescue(rescue, dt) {
 // ---- accidents
 function scheduleAccidents(rescue, dt) {
   if (rescue.wantsHit) return;
+  const { settings, random } = rescue;
   rescue.next -= dt;
-  if (rescue.next > 0 || rescue.accidents.filter(isOpen).length >= RESCUE.mostOpen) return;
-  rescue.next = rescue.random.range(...RESCUE.every);
+  if (rescue.accidents.filter(isOpen).length >= settings.mostOpen) {
+    // Full: the next one doesn't come the moment that there is room.
+    rescue.next = Math.max(rescue.next, settings.every[0] / 2);
+    rescue.burst = 0;
+    return;
+  }
+  if (rescue.next > 0) return;
+  if (rescue.burst > 0) rescue.burst--;
+  else if (random() < settings.burst.chance) rescue.burst = random.integer(...settings.burst.size) - 1;
+  rescue.next = random.range(...(rescue.burst > 0 ? RESCUE.burstGap : settings.every));
   const roll = rescue.random();
-  if (roll < RESCUE.hitAndRun) rescue.wantsHit = { left: RESCUE.waitForHit, car: null, person: null };
-  else causeAccident(rescue, roll < RESCUE.hitAndRun + RESCUE.onFoot);
+  if (roll < settings.hitAndRun) rescue.wantsHit = { left: RESCUE.waitForHit, car: null, person: null };
+  else causeAccident(rescue, roll < settings.hitAndRun + settings.onFoot);
 }
 
 function causeAccident(rescue, onFoot) {
@@ -169,11 +185,11 @@ function causeAccident(rescue, onFoot) {
 }
 
 function addAccident(rescue, details) {
-  const { random, town } = rescue;
+  const { random, town, settings } = rescue;
   // Fair from the start: an ambulance that leaves at once always gets there in time.
   const route = findRoute(town, rescue.base, details.access);
-  const needed = route.length / RESCUE.speed + route.nodes.length * 1.2 + RESCUE.door + RESCUE.spare;
-  const limit = Math.max(random.range(...RESCUE.limit), needed);
+  const needed = route.length / RESCUE.speed + route.nodes.length * 1.2 + RESCUE.door + settings.spare;
+  const limit = Math.max(random.range(...settings.limit), needed);
   const accident = { id: rescue.nextId++, state: 'falling', limit, left: limit, age: 0, ambulance: null, move: null, ...details };
   rescue.accidents.push(accident);
   rescue.events.push({ type: 'accident', accident });
@@ -219,7 +235,7 @@ function crashCar(rescue) {
     .sort((a, b) => distance(car, a) - distance(car, b));
   const pairs = ready.filter((car) => partnersOf(car).length);
   const car = pairs.length && random() < 0.4 ? random.pick(pairs) : random.pick(ready);
-  const partner = partnersOf(car)[0];
+  const partner = rescue.settings.pairs ? partnersOf(car)[0] : null;
   if (partner) {
     // They meet halfway between them.
     const middle = { x: (car.x + partner.x) / 2, z: (car.z + partner.z) / 2 };
@@ -334,6 +350,9 @@ function updateAccident(rescue, accident, dt) {
   if (accident.left > 0 || accident.state === 'falling') return;
   accident.state = 'lost';
   rescue.lost++;
+  rescue.streak = 0;
+  rescue.health = Math.max(0, rescue.health - SCORE.loss);
+  if (rescue.health < 1e-6) rescue.outcome = rescue.outcome || 'failed';
   rescue.events.push({ type: 'lost', x: accident.x, z: accident.z });
   clearAway(rescue, accident);
   leaveTown(rescue, person, null);
@@ -534,7 +553,12 @@ function updateAmbulance(rescue, ambulance, dt) {
       if (ambulance.patient) {
         ambulance.patient.state = 'saved';
         rescue.saved++;
-        rescue.events.push({ type: 'saved', x: place.x, z: place.z });
+        const points = Math.round((SCORE.saved + SCORE.perSecond * Math.round(ambulance.patient.left)) * multiplierFor(rescue.streak));
+        rescue.score += points;
+        rescue.streak++;
+        rescue.health = Math.min(1, rescue.health + SCORE.cure);
+        if (rescue.saved >= rescue.settings.goal) rescue.outcome = rescue.outcome || 'won';
+        rescue.events.push({ type: 'saved', x: place.x, z: place.z, points });
         leaveTown(rescue, ambulance.patient.person, cornerNear(rescue, place));
         ambulance.patient = null;
       }
@@ -561,6 +585,16 @@ function cornerNear({ traffic }, { x, z }) {
   return corners.reduce((best, corner, i) => (distance(corner) < distance(corners[best]) ? i : best), 0);
 }
 
+// Is there a car close by on its right? With `aside`, only one that has pulled over less than that: it is beside a wreck.
+function hasCarOnRight({ cars }, { x, z, dx, dz }, aside = Infinity) {
+  return cars.some((car) => {
+    if (car.state !== 'driving' || car.aside > aside) return false;
+    const [east, south] = [car.x - x, car.z - z];
+    const right = south * dx - east * dz;
+    return Math.abs(east * dx + south * dz) < 7 && right > 0.5 && right < 3.5 && car.lane.dx * dx + car.lane.dz * dz > 0.5;
+  });
+}
+
 // Drives on along its path, in the middle of the road. True when it has arrived.
 function moveAmbulance(rescue, ambulance, dt) {
   const { town, traffic, ambulances } = rescue;
@@ -578,7 +612,8 @@ function moveAmbulance(rescue, ambulance, dt) {
     const aside = Math.abs(x * ambulance.dz - z * ambulance.dx);
     if (aside > 2.5 || Math.abs(ahead) > 14) continue;
     const same = other.dx * ambulance.dx + other.dz * ambulance.dz;
-    if (same < -0.5) side = 0.95;              // each keeps to its right
+    // Each keeps to its right, but not into a car that can't pull over. Then the other one gives more room.
+    if (same < -0.5) side = hasCarOnRight(traffic, ambulance, 0.6) ? 0.1 : hasCarOnRight(traffic, other, 0.6) && !hasCarOnRight(traffic, ambulance) ? 1.75 : 0.95;
     else if (same > 0.5 && ahead > 0) follow = Math.min(follow, Math.max(0, ahead - RESCUE.length - 0.8));
   }
   room = Math.min(room, follow);

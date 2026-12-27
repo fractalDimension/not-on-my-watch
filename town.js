@@ -3,6 +3,7 @@
 // Distances are in town units: a road is 7 wide. x goes east, z goes south, and (0, 0) is the middle.
 
 const TOWN = {
+  // The usual size. A level may ask for a smaller town.
   blocks: 5,          // along each side
   size: 120,          // between the middles of the two outermost roads
   road: 7,
@@ -62,11 +63,11 @@ function hasDetours(nodes, edges, closed) {
 }
 
 // Uneven positions for the roads, always `size` from the first to the last.
-function createLines(random) {
-  const widths = Array.from({ length: TOWN.blocks }, () => random.range(0.8, 1.25));
+function createLines(random, { blocks, size }) {
+  const widths = Array.from({ length: blocks }, () => random.range(0.8, 1.25));
   const total = widths.reduce((sum, width) => sum + width, 0);
-  const lines = [-TOWN.size / 2];
-  for (const width of widths) lines.push(lines[lines.length - 1] + width / total * TOWN.size);
+  const lines = [-size / 2];
+  for (const width of widths) lines.push(lines[lines.length - 1] + width / total * size);
   return lines;
 }
 
@@ -81,11 +82,13 @@ function splitLot(rect, random) {
   return [...splitLot(first, random), ...splitLot(second, random)];
 }
 
-function createTown(seed) {
+// plan: another size than the usual one, as { blocks, size, removedRoads }.
+function createTown(seed, plan = TOWN) {
   const random = createRandom(seed);
-  const count = TOWN.blocks + 1;
-  const xs = createLines(random);
-  const zs = createLines(random);
+  const { blocks: side } = plan;
+  const count = side + 1;
+  const xs = createLines(random, plan);
+  const zs = createLines(random, plan);
 
   // ---- roads. Every junction stays; some of the roads between them go.
   const nodes = [];
@@ -110,7 +113,7 @@ function createTown(seed) {
     }
   }
   const closed = new Set();
-  const goal = random.integer(...TOWN.removedRoads);
+  const goal = random.integer(...plan.removedRoads);
   for (const edge of random.shuffle(all)) {
     if (closed.size === goal) break;
     closed.add(edge.id);
@@ -130,8 +133,8 @@ function createTown(seed) {
   const blocks = [];
   const lots = [];
   const half = TOWN.road / 2;
-  for (let row = 0; row < TOWN.blocks; row++) {
-    for (let column = 0; column < TOWN.blocks; column++) {
+  for (let row = 0; row < side; row++) {
+    for (let column = 0; column < side; column++) {
       const block = { x0: xs[column] + half, x1: xs[column + 1] - half, z0: zs[row] + half, z1: zs[row + 1] - half };
       blocks.push(block);
       const inside = {
@@ -170,7 +173,7 @@ function createTown(seed) {
     const roll = random();
     lot.kind = roll < 0.5 ? 'house' : roll < 0.72 ? 'shop' : roll < 0.9 ? 'flats' : 'park';
   }
-  return { seed, nodes, edges, removed, blocks, lots, services, half: TOWN.size / 2 };
+  return { seed, nodes, edges, removed, blocks, lots, services, side, half: plan.size / 2 };
 }
 
 // Where a lot meets its road: the point on the road's middle line that vehicles drive to.

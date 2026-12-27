@@ -3,6 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const plan = require('../town.js');
 Object.assign(globalThis, plan); // the page shares these between scripts
+Object.assign(globalThis, require('../levels.js'));
 const flow = require('../traffic.js');
 Object.assign(globalThis, flow);
 const rules = require('../rescue.js');

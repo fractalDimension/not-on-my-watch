@@ -4,7 +4,13 @@ A VR game for the Meta Quest 2 browser, also playable on a laptop with mouse and
 You look down on a small town, and send ambulances to people who have had an accident, before their time runs out.
 It is a plain web page: three.js draws it and WebXR puts it in the headset. There is no build step.
 
-This version (v0.4.1) has accidents and ambulances. There is no score, health bar or difficulty yet, only a count of people saved and lost.
+This version (v0.5.0) has levels, a health bar, a score, and hints for new players.
+
+- Save enough people to finish a level before the health bar is empty. Everyone you lose takes a fifth of it, and everyone you save gives a little back.
+- Each level is a new town. The first ones are small and slow; later ones are bigger, faster and come with bursts of accidents.
+- A rescue is worth 100 points, plus 2 for every second that was left. Saving people in a row multiplies that by up to 3, and losing someone starts over.
+- After a lost level you try it again, with the score you had when it began. You can start from any level you have reached.
+- A bouncing hand shows what to do next. Each hint stops for good once you have done it, and the menu can bring them back.
 
 - A marker above each accident shows how long is left. At the edge of the table it points to one that is out of view.
 - Choose the ambulance building, an ambulance or its place on the board, then an accident.
@@ -26,16 +32,18 @@ This version (v0.4.1) has accidents and ambulances. There is no score, health ba
 | Slide (when zoomed in) | WASD or arrow keys | left stick |
 | Send an ambulance | click the building or an ambulance, then an accident | the same, with the trigger |
 | Pause | P | push a stick in |
-| New town | N | A |
+| Another town, same level | hold N for a second | hold A for a second |
 | Bring the table to you | | B |
 
-Address options: `?seed=7` always gives the same town. If it stutters in the headset, add `?scale=1`.
+Address options: `?seed=7` always gives the same town, and `?level=7` opens a level you haven't reached. If it stutters in the headset, add `?scale=1`.
 
 ## Files
 
 - `index.html`: the page and start menu, with the version number
 - `town.js`: makes a town's plan: roads, lots and services. No drawing, so node can test it
 - `traffic.js`: how cars and pedestrians move. No drawing here either
+- `levels.js`: what each level is like, the points, and what the browser keeps between visits
+- `hints.js`: which hint to show, and its pictures
 - `rescue.js`: accidents, ambulances and their routes. No drawing here either
 - `draw.js`: turns the plan and the traffic into shapes
 - `draw-rescue.js`: draws accidents, ambulances, markers and signs
