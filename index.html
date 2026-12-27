@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Not On My Watch</title>
+<link rel="icon" href="data:,">
+<style>
+  body { margin: 0; overflow: hidden; background: #0b1020; color: #fff; font: 16px/1.5 system-ui, sans-serif; user-select: none; }
+  canvas { position: fixed; inset: 0; touch-action: none; cursor: grab; }
+  canvas:active { cursor: grabbing; }
+  [hidden] { display: none !important; }
+  #menu { position: fixed; z-index: 1; top: 50%; left: 32px; transform: translateY(-50%); width: 270px; padding: 28px; background: #141e32f2; border-radius: 14px; }
+  h1 { margin: 0; font-size: 32px; line-height: 1.15; }
+  #version { margin: 4px 0 20px; color: #aab6cc; }
+  #status { margin: 16px 0 0; color: #aab6cc; font-size: 14px; }
+  button { display: block; width: 100%; margin-top: 10px; padding: 13px 20px; border: 0; border-radius: 8px; background: #ffc857; color: #1a2136; font: 600 16px system-ui, sans-serif; cursor: pointer; }
+  button:disabled { background: #2d3954; color: #8290ab; cursor: default; }
+  button:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+  #keys { position: fixed; z-index: 1; bottom: 16px; left: 50%; transform: translateX(-50%); display: flex; gap: 22px; padding: 10px 20px; background: #141e32e0; border-radius: 12px; white-space: nowrap; pointer-events: none; }
+  #keys span { display: flex; align-items: center; gap: 6px; }
+  kbd { min-width: 14px; padding: 1px 8px; border-radius: 6px; background: #f3f0e6; color: #1a2136; font: 700 15px system-ui, sans-serif; text-align: center; }
+  @media (max-width: 1000px) { #keys { gap: 12px; font-size: 13px; padding: 8px 12px; } kbd { font-size: 12px; padding: 1px 5px; } }
+</style>
+</head>
+<body>
+<main id="menu">
+  <h1>Not On My Watch</h1>
+  <p id="version"></p>
+  <button id="play">Play on this computer</button>
+  <button id="enter-vr" disabled>Enter VR</button>
+  <p id="status" role="status">Checking for a headset…</p>
+</main>
+<div id="keys" hidden>
+  <span><kbd>drag</kbd> or <kbd>Q</kbd><kbd>E</kbd> spin</span>
+  <span><kbd>scroll</kbd> or <kbd>R</kbd><kbd>F</kbd> zoom</span>
+  <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> slide</span>
+  <span><kbd>B</kbd> whole town</span>
+  <span>hold <kbd>N</kbd> new town</span>
+  <span><kbd>P</kbd> pause</span>
+</div>
+<script src="vendor/three.min.js"></script>
+<script src="town.js"></script>
+<script src="models.js"></script>
+<script src="pictures.js"></script>
+<script src="game.js"></script>
+</body>
+</html>
