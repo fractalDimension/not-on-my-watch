@@ -1,15 +1,19 @@
 'use strict';
-/* global THREE */
+/* global THREE, createTown, drawTown, disposeTown, tableEdge */
 
-const EYE_HEIGHT = 1.6;    // metres, laptop only; the headset knows the real height
-const VR_LIFT = 0.15;      // metres added to the real height in a headset
-const WALK_SPEED = 2.2;    // metres per second
-const TURN_SPEED = 2;      // radians per second with the stick pushed all the way
+const TABLE_RADIUS = 0.95;  // metres
+const UNIT = 0.01;          // metres for one town unit when zoomed out: the whole town just fits the table
+const MAX_ZOOM = 4;
+const SPIN_SPEED = 1.4;     // radians per second with the stick pushed all the way
+const ZOOM_SPEED = 1.1;     // at this rate it takes about 1.3 s from one limit to the other
+const SLIDE_SPEED = 0.8;    // metres of table per second
+const SMOOTHING = 0.12;     // seconds to follow the stick, so that nothing starts or stops with a jerk
 const DEAD_ZONE = 0.15;
-const ROOM = 4;            // half the width of the room
+const AIM_HELP = 0.06;      // metres around a target that still count as pointing at it
 
 const $ = (id) => document.getElementById(id);
 const options = new URLSearchParams(location.search);
+const clamp = THREE.MathUtils.clamp;
 
 // ---- renderer. The scale is for the Quest 2; ?scale=1 goes back to the browser's own size.
 const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -21,115 +25,192 @@ renderer.xr.setFoveation(0.5);
 document.body.prepend(renderer.domElement);
 const canvas = renderer.domElement;
 
-// ---- scene. The rig is the player's body; the camera and controllers are its children.
+// ---- scene. You stay where you are; only the town on the table turns, grows and slides.
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x05080f);
-scene.add(new THREE.HemisphereLight(0xe4efff, 0x5a6472, 3));
-const rig = new THREE.Group();
-const camera = new THREE.PerspectiveCamera(70, 1, 0.05, 100);
-rig.add(camera);
-scene.add(rig);
-const floor = new THREE.Mesh(new THREE.PlaneGeometry(ROOM * 2, ROOM * 2).rotateX(-Math.PI / 2),
-  new THREE.MeshLambertMaterial({ color: 0x46536b }));
-const box = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.4, 0.4), new THREE.MeshLambertMaterial({ color: 0xffb454 }));
-box.position.set(0, 1.2, -2);
-scene.add(floor, box);
+scene.background = new THREE.Color(0x0b1020);
+scene.add(new THREE.HemisphereLight(0xeaf2ff, 0x7a7568, 1.9));
+const sun = new THREE.DirectionalLight(0xfff0d8, 2.2);
+scene.add(sun, sun.target);
+const camera = new THREE.PerspectiveCamera(50, 1, 0.05, 100);
+scene.add(camera);
 
-// ---- the game's own part: replace these three.
-const raycaster = new THREE.Raycaster();
-// space is what points: a controller or the camera. time is in seconds, when the button went down.
-function press(button, space, time) {
-  if (button !== 'trigger') return false;
-  space.updateWorldMatrix(true, false);
-  raycaster.set(new THREE.Vector3().setFromMatrixPosition(space.matrixWorld),
-    new THREE.Vector3(0, 0, -1).transformDirection(space.matrixWorld));
-  if (!raycaster.intersectObject(box).length) return false;
-  box.material.color.setHSL(Math.random(), 0.8, 0.6);
-  return true;             // makes the controller vibrate
+// The table, the floor and the rings on it never move while you play. That fixed frame helps against motion sickness.
+const table = new THREE.Group();
+const flatRing = (inner, outer, colour) => new THREE.Mesh(new THREE.RingGeometry(inner, outer, 72).rotateX(-Math.PI / 2),
+  new THREE.MeshBasicMaterial({ color: colour }));
+const wood = new THREE.MeshLambertMaterial({ color: 0x5a4636 });
+const plate = new THREE.Mesh(new THREE.CylinderGeometry(TABLE_RADIUS + 0.05, TABLE_RADIUS - 0.02, 0.06, 72), wood);
+plate.position.y = -0.036;    // the town lies just above the wood
+const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.34, 1, 24), wood);
+const rim = flatRing(TABLE_RADIUS, TABLE_RADIUS + 0.05, 0x8d6f54);
+rim.position.y = 0.004;
+table.add(plate, leg, rim);
+scene.add(table);
+const floor = new THREE.Group();
+floor.add(flatRing(0, 6, 0x121a2e));
+for (const radius of [1.6, 2.6, 3.8, 5.2]) {
+  const ring = flatRing(radius, radius + 0.025, 0x2b3a5e);
+  ring.position.y = 0.003;
+  floor.add(ring);
 }
-function release(button, space, time) {}
-function update(dt) { box.rotation.y += dt; }
+scene.add(floor);
 
-// ---- moving
-const head = (target = new THREE.Vector3()) => target.copy(camera.position).applyQuaternion(rig.quaternion).add(rig.position);
-const isBlocked = (x, z) => Math.abs(x) > ROOM - 0.25 || Math.abs(z) > ROOM - 0.25;
-
-function movePlayer(right, forward, distance) {
-  const ahead = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion).applyQuaternion(rig.quaternion).setY(0);
-  if (ahead.lengthSq() < 1e-6) return;
-  ahead.normalize();
-  const dx = (ahead.x * forward - ahead.z * right) * distance;
-  const dz = (ahead.z * forward + ahead.x * right) * distance;
-  const at = head();       // each axis alone, so that you slide along walls
-  const better = (from, to) => Math.abs(to) < Math.abs(from); // back in, if real walking took you outside
-  if (!isBlocked(at.x + dx, at.z) || better(at.x, at.x + dx)) { rig.position.x += dx; at.x += dx; }
-  if (!isBlocked(at.x, at.z + dz) || better(at.z, at.z + dz)) rig.position.z += dz;
+function placeTable(x, y, z) {
+  table.position.set(x, y, z);
+  leg.scale.y = y - 0.06;
+  leg.position.y = -0.06 - leg.scale.y / 2;
+  floor.position.set(x, 0, z);
+  tableEdge.centre.value.set(x, y, z);
+  tableEdge.radius.value = TABLE_RADIUS;
 }
 
-// Turns around the head, not the middle of the real room, so the view does not swing sideways.
-function turnPlayer(angle) {
-  const before = head();
-  rig.rotation.y += angle;
-  const after = head();
-  rig.position.x += before.x - after.x;
-  rig.position.z += before.z - after.z;
+// ---- the town and how you look at it
+// focus is the place in town that lies in the middle of the table. Spinning and zooming happen around it.
+const view = { angle: 0, zoom: 1, focus: new THREE.Vector2(), spin: 0, grow: 0, slide: new THREE.Vector2() };
+let town = null;
+let drawn = null;
+function newTown(seed) {
+  if (drawn) disposeTown(drawn);
+  town = createTown(seed);
+  drawn = drawTown(town);
+  scene.add(drawn.group);
+  Object.assign(view, { angle: Math.PI / 4, zoom: 1, spin: 0, grow: 0 });
+  view.focus.set(0, 0);
+  view.slide.set(0, 0);
+  hovered = null;
+  alarm = 0;
+  placeTown();
+  $('seed').textContent = `Town ${seed}`;
+}
+const randomSeed = () => Math.floor(Math.random() * 100000);
+
+function placeTown() {
+  // Zoomed out there is nowhere to slide to; zoomed in you can reach the edge of town.
+  const reach = town.half * (1 - 1 / view.zoom);
+  view.focus.x = clamp(view.focus.x, -reach, reach);
+  view.focus.y = clamp(view.focus.y, -reach, reach);
+  const { group } = drawn;
+  const size = UNIT * view.zoom;
+  group.scale.setScalar(size);
+  group.rotation.y = view.angle;
+  group.position.set(-view.focus.x, 0, -view.focus.y).multiplyScalar(size).applyAxisAngle(group.up, view.angle).add(table.position);
+  // The sun turns with the town, so that shade stays on the painted side.
+  sun.position.set(-3, 6, -2).applyAxisAngle(group.up, view.angle).add(table.position);
+  sun.target.position.copy(table.position);
+  group.updateMatrixWorld(true);
 }
 
-// ---- pause. The headset view must go on following the head, so rendering never stops.
-let paused = false;
-const sign = new THREE.Mesh(new THREE.PlaneGeometry(0.4, 0.4), new THREE.MeshBasicMaterial({ color: 0xffb454, depthTest: false }));
-sign.renderOrder = 10;
-sign.visible = false;      // give it a picture: the pause symbol and the button that goes on
-scene.add(sign);
-function togglePause() {
-  paused = !paused;
-  sign.visible = paused;
-  if (!paused) return;
-  sign.position.copy(head()).addScaledVector(camera.getWorldDirection(new THREE.Vector3()).setY(0).normalize(), 1.2);
-  sign.position.y -= 0.15;
-  sign.lookAt(head());
+// Metres on the table, seen by the player: right and away. facing is where the player looks.
+function slideBy(right, away, facing) {
+  const size = UNIT * view.zoom;
+  const angle = facing - view.angle;
+  view.focus.x += (right * Math.cos(angle) - away * Math.sin(angle)) / size;
+  view.focus.y += (-right * Math.sin(angle) - away * Math.cos(angle)) / size;
+}
+
+// Each input is from -1 to 1. Right spins you around the town to the right, up zooms in.
+function steer(dt, { spin, zoom, right, away }, facing) {
+  const follow = 1 - Math.exp(-dt / SMOOTHING);
+  view.spin += (spin - view.spin) * follow;
+  view.grow += (zoom - view.grow) * follow;
+  view.slide.x += (right - view.slide.x) * follow;
+  view.slide.y += (away - view.slide.y) * follow;
+  view.angle -= view.spin * SPIN_SPEED * dt;
+  view.zoom = clamp(view.zoom * Math.exp(view.grow * ZOOM_SPEED * dt), 1, MAX_ZOOM);
+  slideBy(view.slide.x * SLIDE_SPEED * dt, view.slide.y * SLIDE_SPEED * dt, facing);
+}
+
+// ---- pointing. Aim goes to the nearest target, because the things in town are tiny.
+let hovered = null;
+let alarm = 0;              // seconds left of the lamps' hurry after a press
+const onTable = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+const cursor = flatRing(0.008, 0.013, 0xffffff);
+cursor.visible = false;
+scene.add(cursor);
+function findTarget(ray) {
+  let best = null;
+  let nearest = Infinity;
+  for (const [type, base] of Object.entries(drawn.bases)) {
+    const centre = base.centre.clone().applyMatrix4(drawn.group.matrixWorld);
+    if (Math.hypot(centre.x - table.position.x, centre.z - table.position.z) > TABLE_RADIUS) continue;
+    const half = Math.max(base.lot.x1 - base.lot.x0, base.lot.z1 - base.lot.z0) / 2 * drawn.group.scale.x;
+    const miss = ray.distanceToPoint(centre) - half;
+    if (miss < AIM_HELP && miss < nearest) { best = type; nearest = miss; }
+  }
+  return best;
+}
+function press(ray) {
+  const target = ray && findTarget(ray);
+  if (!target) return false;
+  alarm = 1.5;              // dispatching comes later; for now the building only shows that it heard you
+  return true;
+}
+
+let clock = 0;
+function update(dt) {
+  clock += dt;
+  alarm = Math.max(0, alarm - dt);
+  for (const [type, base] of Object.entries(drawn.bases)) {
+    const first = Math.sin(clock * (alarm ? 28 : 4)) > 0;
+    base.lamps[0].material.color.set(first ? 0xff2a3c : 0x5a1620);
+    base.lamps[1].material.color.set(first ? 0x14285e : 0x3c7bff);
+    base.glow.visible = type === hovered || alarm > 0;
+  }
+}
+function showAim(ray) {
+  hovered = ray ? findTarget(ray) : null;
+  onTable.constant = -table.position.y - 0.012;
+  const spot = ray && ray.intersectPlane(onTable, cursor.position);
+  cursor.visible = Boolean(spot) && Math.hypot(spot.x - table.position.x, spot.z - table.position.z) < TABLE_RADIUS;
 }
 
 // ---- laptop
 const keys = new Set();
+const mouse = new THREE.Vector2();
+const raycaster = new THREE.Raycaster();
 let playing = false;
-let dragToLook = false;    // when the browser refuses to capture the mouse
-let dragging = false;
+let drag = null;            // the button is down; `far` once it has moved too much to be a click
 function setPlaying(on) {
   playing = on;
   keys.clear();
+  drag = null;
   $('menu').hidden = on;
-  $('crosshair').hidden = !on;
 }
-$('play').addEventListener('click', () => {
-  $('play').blur();
-  startAudio();
-  const request = canvas.requestPointerLock && canvas.requestPointerLock();
-  if (request && request.catch) request.catch(() => {}); // pointerlockerror deals with it
+function mouseRay() {
+  raycaster.setFromCamera(mouse, camera);
+  return raycaster.ray;
+}
+const readMouse = (event) => mouse.set(event.clientX / innerWidth * 2 - 1, 1 - event.clientY / innerHeight * 2);
+$('play').addEventListener('click', () => { $('play').blur(); setPlaying(true); });
+canvas.addEventListener('pointerdown', (event) => {
+  readMouse(event);
+  if (!playing) return;
+  canvas.setPointerCapture(event.pointerId);
+  drag = { x: event.clientX, y: event.clientY, far: false };
 });
-document.addEventListener('pointerlockchange', () => {
-  if (document.pointerLockElement === canvas) setPlaying(true);
-  else if (!renderer.xr.isPresenting) setPlaying(false);
+canvas.addEventListener('pointermove', (event) => {
+  readMouse(event);
+  if (!drag) return;
+  if (Math.hypot(event.clientX - drag.x, event.clientY - drag.y) > 5) drag.far = true;
+  if (drag.far) view.angle += event.movementX * 0.006; // the near side goes with the mouse
 });
-document.addEventListener('pointerlockerror', () => { dragToLook = true; setPlaying(true); });
-document.addEventListener('mousemove', (event) => {
-  if (!playing || paused || (dragToLook && !dragging)) return;
-  rig.rotation.y -= event.movementX * 0.0022;
-  camera.rotation.x = THREE.MathUtils.clamp(camera.rotation.x - event.movementY * 0.0022, -1.5, 1.5);
+canvas.addEventListener('pointerup', (event) => {
+  readMouse(event);
+  if (drag && !drag.far) press(mouseRay());
+  drag = null;
 });
-canvas.addEventListener('mousedown', (event) => {
-  dragging = true;
-  if (playing && !paused) press(event.button === 2 ? 'grip' : 'trigger', camera, event.timeStamp / 1000);
-});
-document.addEventListener('mouseup', (event) => {
-  dragging = false;
-  if (playing) release(event.button === 2 ? 'grip' : 'trigger', camera, event.timeStamp / 1000);
-});
-canvas.addEventListener('contextmenu', (event) => event.preventDefault());
+canvas.addEventListener('pointercancel', () => { drag = null; });
+canvas.addEventListener('wheel', (event) => {
+  event.preventDefault();
+  if (!playing) return;
+  const pixels = event.deltaMode === 1 ? event.deltaY * 33 : event.deltaY; // Firefox counts lines
+  view.zoom = clamp(view.zoom * Math.exp(-clamp(pixels, -150, 150) * 0.0015), 1, MAX_ZOOM);
+}, { passive: false });
 document.addEventListener('keydown', (event) => {
   if (!playing || event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
-  if (event.code === 'KeyP') togglePause();
-  if (event.code === 'Escape' && dragToLook) setPlaying(false);
+  if (event.code === 'Escape') { setPlaying(false); return; }
+  if (event.code === 'KeyN') newTown(randomSeed());
+  if (event.code.startsWith('Arrow')) event.preventDefault();
   keys.add(event.code);
 });
 document.addEventListener('keyup', (event) => keys.delete(event.code));
@@ -137,61 +218,81 @@ window.addEventListener('blur', () => keys.clear());
 
 function updateLaptop(dt) {
   const down = (...codes) => (codes.some((code) => keys.has(code)) ? 1 : 0);
-  const right = down('KeyD', 'ArrowRight') - down('KeyA', 'ArrowLeft');
-  const forward = down('KeyW', 'ArrowUp') - down('KeyS', 'ArrowDown');
-  const length = Math.hypot(right, forward);
-  if (length) movePlayer(right / length, forward / length, WALK_SPEED * dt);
-  const turn = down('KeyQ') - down('KeyE');
-  if (turn) turnPlayer(turn * TURN_SPEED * dt);
+  steer(dt, {
+    spin: down('KeyE') - down('KeyQ'),
+    zoom: down('KeyR') - down('KeyF'),
+    right: down('KeyD', 'ArrowRight') - down('KeyA', 'ArrowLeft'),
+    away: down('KeyW', 'ArrowUp') - down('KeyS', 'ArrowDown'),
+  }, 0);
 }
 
 // ---- headset. buttons: 0 trigger, 1 grip, 3 stick pushed in, 4 A or X, 5 B or Y. axes 2 and 3: the stick.
+let tableWaits = false;     // put the table in front of you as soon as the headset says where you are
 const hands = [0, 1].map((index) => {
   const space = renderer.xr.getController(index);
-  const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 0, -3)]),
-    new THREE.LineBasicMaterial({ color: 0xffffff }));
-  space.add(new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.045, 0.13), new THREE.MeshLambertMaterial({ color: 0x2c3950 })), line);
-  rig.add(space);
-  const hand = { space, source: null, down: {} };
-  const on = (type, run) => space.addEventListener(type, run);
-  on('connected', (event) => { hand.source = event.data; });
-  on('disconnected', () => { hand.source = null; hand.down = {}; });
-  on('selectstart', () => pressHand(hand, 'trigger'));
-  on('selectend', () => release('trigger', space, performance.now() / 1000));
-  on('squeezestart', () => pressHand(hand, 'grip'));
-  on('squeezeend', () => release('grip', space, performance.now() / 1000));
+  const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 0, -1)]),
+    new THREE.LineBasicMaterial({ color: 0x9fb2d0 }));
+  line.scale.z = 2.5;
+  space.add(new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.04, 0.12), new THREE.MeshLambertMaterial({ color: 0x2c3950 })), line);
+  scene.add(space);
+  const hand = { space, line, source: null, down: {}, ray: new THREE.Ray() };
+  space.addEventListener('connected', (event) => { hand.source = event.data; });
+  space.addEventListener('disconnected', () => { hand.source = null; hand.down = {}; });
+  space.addEventListener('selectstart', () => {
+    pointing = hand;
+    if (press(handRay(hand))) vibrate(hand);
+  });
   return hand;
 });
-function pressHand(hand, button) {
-  if (!paused && press(button, hand.space, performance.now() / 1000)) vibrate(hand);
+let pointing = null;        // the hand that aims: the right one until the other pulls its trigger
+function handRay(hand) {
+  hand.space.updateWorldMatrix(true, false);
+  hand.ray.origin.setFromMatrixPosition(hand.space.matrixWorld);
+  hand.ray.direction.set(0, 0, -1).transformDirection(hand.space.matrixWorld);
+  return hand.ray;
 }
 function vibrate(hand) {
   const pad = hand.source && hand.source.gamepad;
   const motor = pad && pad.hapticActuators && pad.hapticActuators[0];
   if (motor && motor.pulse) motor.pulse(0.4, 40);
 }
+function bringTable() {
+  const ahead = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion).setY(0);
+  if (ahead.lengthSq() < 1e-4) return false;
+  ahead.normalize();
+  // Its height follows your eyes, so it fits sitting down and standing up.
+  placeTable(camera.position.x + ahead.x * 1.2, clamp(camera.position.y - 0.65, 0.4, 1.2), camera.position.z + ahead.z * 1.2);
+  return true;
+}
+// From zero at the edge of the dead zone, so that a light push moves slowly.
+const soften = (value) => (Math.abs(value) < DEAD_ZONE ? 0 : Math.sign(value) * (Math.abs(value) - DEAD_ZONE) / (1 - DEAD_ZONE));
+
 function updateHeadset(dt) {
+  if (tableWaits && camera.position.lengthSq() > 0 && bringTable()) tableWaits = false;
+  const input = { spin: 0, zoom: 0, right: 0, away: 0 };
   for (const hand of hands) {
     const pad = hand.source && hand.source.gamepad;
     if (!pad) continue;
-    const left = hand.source.handedness === 'left';
-    const names = { 3: 'stick', 4: left ? 'X' : 'A', 5: left ? 'Y' : 'B' };
-    for (const [i, name] of Object.entries(names)) {
-      const down = Boolean(pad.buttons[i] && pad.buttons[i].pressed);
-      const was = hand.down[name];
-      hand.down[name] = down;
-      if (down && !was) {
-        if (name === 'stick') { togglePause(); vibrate(hand); } else pressHand(hand, name);
-      } else if (was && !down && name !== 'stick') release(name, hand.space, performance.now() / 1000);
+    const x = pad.axes[2] || 0;
+    const y = pad.axes[3] || 0;
+    if (hand.source.handedness === 'left') {
+      input.right = soften(x);
+      input.away = -soften(y);
+      continue;
     }
-    if (paused) continue;
-    const [x, y] = [pad.axes[2] || 0, pad.axes[3] || 0].map((v) => (Math.abs(v) < DEAD_ZONE ? 0 : v));
-    if (left) {
-      if (x || y) movePlayer(x, -y, WALK_SPEED * dt);
-    } else if (x) {        // from zero at the edge of the dead zone, so a light push turns slowly
-      turnPlayer(-Math.sign(x) * (Math.abs(x) - DEAD_ZONE) / (1 - DEAD_ZONE) * TURN_SPEED * dt);
+    // Only the stronger direction counts, or every spin would zoom a little too.
+    if (Math.abs(x) > Math.abs(y)) input.spin = soften(x); else input.zoom = -soften(y);
+    for (const [name, i, run] of [['A', 4, () => newTown(randomSeed())], ['B', 5, bringTable]]) {
+      const down = Boolean(pad.buttons[i] && pad.buttons[i].pressed);
+      if (down && !hand.down[name]) { run(); vibrate(hand); }
+      hand.down[name] = down;
     }
   }
+  const toTable = Math.atan2(camera.position.x - table.position.x, camera.position.z - table.position.z);
+  steer(dt, input, toTable);
+  const right = hands.find((hand) => hand.source && hand.source.handedness === 'right');
+  if (!pointing || !pointing.source) pointing = right || hands.find((hand) => hand.source) || null;
+  for (const hand of hands) hand.line.visible = hand === pointing;
 }
 
 if (!navigator.xr) {
@@ -203,54 +304,58 @@ if (!navigator.xr) {
   }).catch((error) => { $('status').textContent = `The headset check failed (${error.name}).`; });
 }
 $('enter-vr').addEventListener('click', async () => {
-  startAudio();
   try {
     await renderer.xr.setSession(await navigator.xr.requestSession('immersive-vr', { optionalFeatures: ['local-floor'] }));
   } catch (error) { $('status').textContent = `VR could not start: ${error.message}`; }
 });
-renderer.xr.addEventListener('sessionstart', () => { rig.position.y = VR_LIFT; });
+renderer.xr.addEventListener('sessionstart', () => {
+  setPlaying(false);
+  tableWaits = true;
+  // Holding the Meta button moves the middle of the room, so the table has to follow.
+  const space = renderer.xr.getReferenceSpace();
+  if (space) space.addEventListener('reset', () => { tableWaits = true; });
+});
 renderer.xr.addEventListener('sessionend', () => {
-  if (paused) togglePause();
-  rig.position.y = 0;
-  resetCamera();           // the headset leaves its own position, turn and scale behind
-  resize();
+  resetView();              // the headset leaves its own position, turn and scale behind
   setPlaying(false);
 });
 
-// ---- sound. Browsers allow it only after a click.
-let audio = null;
-function startAudio() {
-  audio = audio || new AudioContext();
-  audio.resume().catch(() => {});
-}
-
 // ---- main loop
-function resetCamera() {
-  camera.position.set(0, EYE_HEIGHT, 0);
-  camera.rotation.set(0, 0, 0);
+function resetView() {
+  placeTable(0, 0.9, 0);
   camera.scale.set(1, 1, 1);
+  camera.position.set(0, 2.2, 1.45);
+  camera.lookAt(0, 0.86, 0.08);
+  resize();
 }
 function resize() {
   if (renderer.xr.isPresenting) return;
-  camera.fov = 70;
   camera.aspect = innerWidth / innerHeight;
+  // Keep the whole table in view in a narrow window too.
+  camera.fov = 2 * THREE.MathUtils.radToDeg(Math.atan(0.5 * Math.max(1, 1.35 / camera.aspect)));
   camera.updateProjectionMatrix();
   renderer.setSize(innerWidth, innerHeight);
 }
 window.addEventListener('resize', resize);
-resetCamera();
-resize();
 
 let last = null;
 function frame(milliseconds) {
   const dt = last === null ? 0 : Math.min(0.05, Math.max(0, (milliseconds - last) / 1000));
   last = milliseconds;
-  const inVr = renderer.xr.isPresenting;
-  if (inVr) {
+  let ray = null;
+  if (renderer.xr.isPresenting) {
     renderer.xr.updateCamera(camera); // this frame's head position, not the last one's
     updateHeadset(dt);
-  } else if (playing && !paused) updateLaptop(dt);
-  if (!paused) update(dt);
+    ray = pointing && handRay(pointing);
+  } else if (playing) {
+    updateLaptop(dt);
+    ray = mouseRay();
+  } else view.angle -= 0.12 * dt;     // the town turns slowly behind the menu
+  placeTown();
+  showAim(ray);
+  update(dt);
   renderer.render(scene, camera);
 }
+resetView();
+newTown(options.has('seed') ? Number(options.get('seed')) || 0 : randomSeed());
 renderer.setAnimationLoop(frame);

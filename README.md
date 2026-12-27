@@ -1,9 +1,10 @@
 # Oh Crap
 
 A VR game for the Meta Quest 2 browser, also playable on a laptop with mouse and keyboard.
+You look down on a small town, and send ambulances to people who have had an accident, before their time runs out.
 It is a plain web page: three.js draws it and WebXR puts it in the headset. There is no build step.
 
-This is the starter demo (v0.1.0): a room with one box that changes colour when you point at it and press the trigger.
+This version (v0.2.0) has the town only: a new one each time, on a table that you can spin, zoom and slide.
 
 ## Play
 
@@ -12,15 +13,21 @@ This is the starter demo (v0.1.0): a room with one box that changes colour when 
 
 | | Laptop | Quest 2 |
 |---|---|---|
-| Move | WASD or arrow keys | left stick |
-| Turn | mouse, or Q and E | right stick |
-| Press | left click | trigger |
-| Pause | P | push a stick in |
+| Spin | drag, or Q and E | right stick, left and right |
+| Zoom | scroll, or R and F | right stick, up and down |
+| Slide (when zoomed in) | WASD or arrow keys | left stick |
+| Choose | click | point and pull the trigger |
+| New town | N | A |
+| Bring the table to you | | B |
 
-If it stutters in the headset, add `?scale=1` to the address.
+Address options: `?seed=7` always gives the same town. If it stutters in the headset, add `?scale=1`.
 
 ## Files
 
 - `index.html`: the page and start menu, with the version number
-- `game.js`: the game
+- `town.js`: makes a town's plan: roads, lots and services. No drawing, so node can test it
+- `draw.js`: turns the plan into shapes
+- `game.js`: the table, controls and main loop
+- `tests/`: run with `node --test`
+- `tools/one-file.js`: packs the game into one HTML file for a laptop
 - `vendor/three.min.js`: three.js 0.188.0, bundled as a plain script (licence beside it)
