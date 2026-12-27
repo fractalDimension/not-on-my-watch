@@ -1,5 +1,5 @@
 'use strict';
-/* global THREE, createTown, drawTown, disposeTown, tableEdge */
+/* global THREE, createTown, drawTown, disposeTown, tableEdge, createTraffic, updateTraffic, drawTraffic */
 
 const TABLE_RADIUS = 0.95;  // metres
 const UNIT = 0.01;          // metres for one town unit when zoomed out: the whole town just fits the table
@@ -69,11 +69,16 @@ function placeTable(x, y, z) {
 const view = { angle: 0, zoom: 1, focus: new THREE.Vector2(), spin: 0, grow: 0, slide: new THREE.Vector2() };
 let town = null;
 let drawn = null;
+let traffic = null;
+let showTraffic = null;     // moves the drawn cars and people to where the traffic says they are
 function newTown(seed) {
   if (drawn) disposeTown(drawn);
   town = createTown(seed);
   drawn = drawTown(town);
+  traffic = createTraffic(town);
+  showTraffic = drawTraffic(traffic, drawn.group);
   scene.add(drawn.group);
+  setPaused(false);
   Object.assign(view, { angle: Math.PI / 4, zoom: 1, spin: 0, grow: 0 });
   view.focus.set(0, 0);
   view.slide.set(0, 0);
@@ -146,8 +151,25 @@ function press(ray) {
   return true;
 }
 
+// ---- pause. The town stands still, but you can go on looking around it.
+let paused = false;
+const pauseSign = new THREE.Group();
+for (const x of [-0.045, 0.045]) {
+  const bar = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.18, 0.02), new THREE.MeshBasicMaterial({ color: 0xffd23f }));
+  bar.position.x = x;
+  pauseSign.add(bar);
+}
+pauseSign.visible = false;
+scene.add(pauseSign);
+function setPaused(on) {
+  paused = on;
+  pauseSign.visible = on;
+}
+
 let clock = 0;
 function update(dt) {
+  updateTraffic(traffic, dt);
+  showTraffic();
   clock += dt;
   alarm = Math.max(0, alarm - dt);
   for (const [type, base] of Object.entries(drawn.bases)) {
@@ -210,6 +232,7 @@ document.addEventListener('keydown', (event) => {
   if (!playing || event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
   if (event.code === 'Escape') { setPlaying(false); return; }
   if (event.code === 'KeyN') newTown(randomSeed());
+  if (event.code === 'KeyP') setPaused(!paused);
   if (event.code.startsWith('Arrow')) event.preventDefault();
   keys.add(event.code);
 });
@@ -275,18 +298,21 @@ function updateHeadset(dt) {
     if (!pad) continue;
     const x = pad.axes[2] || 0;
     const y = pad.axes[3] || 0;
-    if (hand.source.handedness === 'left') {
+    const left = hand.source.handedness === 'left';
+    const buttons = [['stick', 3, () => setPaused(!paused)]];
+    if (!left) buttons.push(['A', 4, () => newTown(randomSeed())], ['B', 5, bringTable]);
+    for (const [name, i, run] of buttons) {
+      const down = Boolean(pad.buttons[i] && pad.buttons[i].pressed);
+      if (down && !hand.down[name]) { run(); vibrate(hand); }
+      hand.down[name] = down;
+    }
+    if (left) {
       input.right = soften(x);
       input.away = -soften(y);
       continue;
     }
     // Only the stronger direction counts, or every spin would zoom a little too.
     if (Math.abs(x) > Math.abs(y)) input.spin = soften(x); else input.zoom = -soften(y);
-    for (const [name, i, run] of [['A', 4, () => newTown(randomSeed())], ['B', 5, bringTable]]) {
-      const down = Boolean(pad.buttons[i] && pad.buttons[i].pressed);
-      if (down && !hand.down[name]) { run(); vibrate(hand); }
-      hand.down[name] = down;
-    }
   }
   const toTable = Math.atan2(camera.position.x - table.position.x, camera.position.z - table.position.z);
   steer(dt, input, toTable);
@@ -353,7 +379,10 @@ function frame(milliseconds) {
   } else view.angle -= 0.12 * dt;     // the town turns slowly behind the menu
   placeTown();
   showAim(ray);
-  update(dt);
+  if (paused) {
+    pauseSign.position.copy(table.position).setY(table.position.y + 0.35);
+    pauseSign.lookAt(camera.position);
+  } else update(dt);
   renderer.render(scene, camera);
 }
 resetView();

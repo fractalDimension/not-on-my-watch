@@ -4,7 +4,7 @@ A VR game for the Meta Quest 2 browser, also playable on a laptop with mouse and
 You look down on a small town, and send ambulances to people who have had an accident, before their time runs out.
 It is a plain web page: three.js draws it and WebXR puts it in the headset. There is no build step.
 
-This version (v0.2.0) has the town only: a new one each time, on a table that you can spin, zoom and slide.
+This version (v0.3.0) has the town, on a table that you can spin, zoom and slide, with cars and pedestrians. There are no accidents yet.
 
 ## Play
 
@@ -17,6 +17,7 @@ This version (v0.2.0) has the town only: a new one each time, on a table that yo
 | Zoom | scroll, or R and F | right stick, up and down |
 | Slide (when zoomed in) | WASD or arrow keys | left stick |
 | Choose | click | point and pull the trigger |
+| Pause | P | push a stick in |
 | New town | N | A |
 | Bring the table to you | | B |
 
@@ -26,7 +27,8 @@ Address options: `?seed=7` always gives the same town. If it stutters in the hea
 
 - `index.html`: the page and start menu, with the version number
 - `town.js`: makes a town's plan: roads, lots and services. No drawing, so node can test it
-- `draw.js`: turns the plan into shapes
+- `traffic.js`: how cars and pedestrians move. No drawing here either
+- `draw.js`: turns the plan and the traffic into shapes
 - `game.js`: the table, controls and main loop
 - `tests/`: run with `node --test`
 - `tools/one-file.js`: packs the game into one HTML file for a laptop
