@@ -2,6 +2,7 @@
 /* global THREE, createTown, drawTown, disposeTown, tableEdge, createTraffic, updateTraffic, drawTraffic */
 
 const TABLE_RADIUS = 0.95;  // metres
+const TABLE_AWAY = 1.4;     // metres from your head to the middle of the table in a headset
 const UNIT = 0.01;          // metres for one town unit when zoomed out: the whole town just fits the table
 const MAX_ZOOM = 4;
 const SPIN_SPEED = 1.4;     // radians per second with the stick pushed all the way
@@ -284,7 +285,7 @@ function bringTable() {
   if (ahead.lengthSq() < 1e-4) return false;
   ahead.normalize();
   // Its height follows your eyes, so it fits sitting down and standing up.
-  placeTable(camera.position.x + ahead.x * 1.2, clamp(camera.position.y - 0.65, 0.4, 1.2), camera.position.z + ahead.z * 1.2);
+  placeTable(camera.position.x + ahead.x * TABLE_AWAY, clamp(camera.position.y - 0.65, 0.4, 1.2), camera.position.z + ahead.z * TABLE_AWAY);
   return true;
 }
 // From zero at the edge of the dead zone, so that a light push moves slowly.
@@ -350,7 +351,7 @@ renderer.xr.addEventListener('sessionend', () => {
 function resetView() {
   placeTable(0, 0.9, 0);
   camera.scale.set(1, 1, 1);
-  camera.position.set(0, 2.2, 1.45);
+  camera.position.set(0, 2.4, 1.66);
   camera.lookAt(0, 0.86, 0.08);
   resize();
 }
