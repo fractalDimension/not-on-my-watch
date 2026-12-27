@@ -15,15 +15,16 @@
   #help th { color: #9fb2d0; }
   select { padding: 6px 10px; font: inherit; }
   summary { cursor: pointer; }
-  #hints { padding: 6px 12px; }
+  details { margin-bottom: 16px; }
+  #menu p { max-width: 560px; }
   button { padding: 12px 20px; font: inherit; }
 </style>
 </head>
 <body>
 <main id="menu">
   <h1>Not On My Watch</h1>
-  <p><span id="version">v0.1.0</span><span id="best"></span></p>
-  <p><label>Start at <select id="level"></select></label></p>
+  <p><span id="version">v0.2.0</span><span id="best"></span></p>
+  <p>Residents call about a crime. Find who they mean, drop a pin on the ground there, and confirm it. The fewer calls you need, the more points you get. The dial shows how well the things around your pin match the calls, not how close you are, so don't trust it blindly.</p>
   <details>
   <summary>All controls</summary>
   <table id="help">
@@ -31,16 +32,15 @@
     <tr><td>Spin</td><td>drag, or Q and E</td><td>right stick, left and right</td></tr>
     <tr><td>Zoom</td><td>scroll, or R and F</td><td>right stick, up and down</td></tr>
     <tr><td>Slide</td><td>WASD or arrow keys</td><td>left stick</td></tr>
-    <tr><td>Send</td><td>click the ambulance building, an ambulance or its place on the board, then an accident</td><td>the same, with the trigger</td></tr>
-    <tr><td>Throw a patient out</td><td>click the ambulance, then the boot</td><td>the same, with the trigger</td></tr>
+    <tr><td>Drop or move the pin</td><td>click the ground</td><td>the same, with the trigger</td></tr>
+    <tr><td>Confirm the pin</td><td>click the ✓ on it, or Enter</td><td>the same, with the trigger</td></tr>
+    <tr><td>Get the next call now</td><td>click the phone, or C</td><td>the same, with the trigger</td></tr>
     <tr><td>Pause</td><td>P</td><td>push a stick in</td></tr>
-    <tr><td>Another town, same level</td><td>hold N</td><td>hold A</td></tr>
+    <tr><td>Another town, same case</td><td>hold N</td><td>hold A</td></tr>
     <tr><td>Bring the table to you</td><td></td><td>B</td></tr>
     <tr><td>Menu</td><td>Esc</td><td>Meta button</td></tr>
   </table>
   </details>
-  <p><button id="hints">Show the hints again</button></p>
-  <p><label><input type="checkbox" id="dark"> Darker mode (coming later: it changes nothing yet)</label></p>
   <button id="play">Play with mouse and keyboard</button>
   <button id="enter-vr" disabled>Enter VR</button>
   <p id="status" role="status">Checking for a headset…</p>
@@ -48,11 +48,9 @@
 <script src="vendor/three.min.js"></script>
 <script src="town.js"></script>
 <script src="traffic.js"></script>
-<script src="levels.js"></script>
-<script src="rescue.js"></script>
+<script src="cases.js"></script>
 <script src="draw.js"></script>
-<script src="draw-rescue.js"></script>
-<script src="hints.js"></script>
+<script src="draw-case.js"></script>
 <script src="game.js"></script>
 </body>
 </html>

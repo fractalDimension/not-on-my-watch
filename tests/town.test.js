@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { TOWN, SERVICES, createTown, isConnected, hasDetours } = require('../town.js');
+const { TOWN, LANDMARKS, createTown, isConnected, hasDetours } = require('../town.js');
 
 const towns = Array.from({ length: 400 }, (_, seed) => createTown(seed));
 
@@ -48,11 +48,12 @@ test('every building stands on a road that exists', () => {
   }
 });
 
-test('each service has a base and a dropoff', () => {
-  for (const { lots, services } of towns) {
-    for (const type of Object.keys(SERVICES)) {
-      assert.equal(lots[services[type].base].service, type);
-      assert.ok(lots[services[type].dropoff].front);
+test('every landmark stands once, with a yard at the road', () => {
+  const small = Array.from({ length: 200 }, (_, seed) => createTown(seed, { blocks: 3, size: 72, removedRoads: [2, 4] }));
+  for (const { lots, landmarks } of [...towns, ...small]) {
+    for (const kind of LANDMARKS) {
+      assert.equal(lots.filter((lot) => lot.kind === kind).length, 1);
+      assert.ok(lots[landmarks[kind]].yard && lots[landmarks[kind]].front);
     }
   }
 });

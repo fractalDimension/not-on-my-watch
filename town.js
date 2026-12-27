@@ -3,7 +3,7 @@
 // Distances are in town units: a road is 7 wide. x goes east, z goes south, and (0, 0) is the middle.
 
 const TOWN = {
-  // The usual size. A level may ask for a smaller town.
+  // The usual size. A case may ask for a smaller town.
   blocks: 5,          // along each side
   size: 120,          // between the middles of the two outermost roads
   road: 7,
@@ -12,11 +12,10 @@ const TOWN = {
   removedRoads: [9, 14],
 };
 
-// Each service has a base that vehicles leave from and a dropoff where they bring people.
-// They are the same building for now, but nothing may count on that.
-const SERVICES = {
-  ambulance: { name: 'Ambulance', dropoffAtBase: true },
-};
+// Places that every town has exactly once, so that a call can name them. They stand on roomy lots, spread out.
+const LANDMARKS = ['pond', 'fountain', 'playground', 'statue', 'donut', 'gas', 'church', 'tower'];
+const YARD = 2.8;     // how deep the open strip along the road is; people do suspicious things there
+const ROOMY = 6.5;    // a lot at least this deep has one
 
 // mulberry32: the same seed always gives the same numbers from 0 up to 1.
 function createRandom(seed) {
@@ -158,25 +157,42 @@ function createTown(seed, plan = TOWN) {
     }
   }
 
-  // ---- what stands on each lot. The base gets one of the roomiest.
-  const room = (lot) => Math.min(lot.x1 - lot.x0, lot.z1 - lot.z0);
-  const services = {};
-  for (const type of Object.keys(SERVICES)) {
-    const free = lots.filter((lot) => lot.front && !lot.service).sort((a, b) => room(b) - room(a));
-    const base = random.pick(free.slice(0, 8));
-    base.service = type;
-    base.kind = 'service';
-    services[type] = { base: base.id, dropoff: base.id };
-  }
+  // ---- what stands on each lot
   for (const lot of lots) {
-    if (lot.service || !lot.front) continue;
+    if (!lot.front) continue;
     const roll = random();
-    lot.kind = roll < 0.5 ? 'house' : roll < 0.72 ? 'shop' : roll < 0.9 ? 'flats' : 'park';
+    lot.kind = roll < 0.45 ? 'house' : roll < 0.67 ? 'shop' : roll < 0.85 ? 'flats' : 'park';
+    addYard(lot);
   }
-  return { seed, nodes, edges, removed, blocks, lots, services, side, half: plan.size / 2 };
+  const landmarks = {};
+  const wide = (lot) => Math.min(lot.x1 - lot.x0, lot.z1 - lot.z0);
+  const roomy = random.shuffle(lots.filter((lot) => lot.yard && wide(lot) >= 5.5));
+  for (const kind of LANDMARKS) {
+    const taken = Object.values(landmarks).map((id) => lots[id]);
+    const distance = (lot) => Math.min(Infinity, ...taken.map((other) => Math.hypot(other.x - lot.x, other.z - lot.z)));
+    const free = roomy.filter((lot) => !taken.includes(lot));
+    const lot = free.find((one) => distance(one) > plan.size / side) || free.reduce((a, b) => (distance(b) > distance(a) ? b : a));
+    lot.kind = kind;
+    landmarks[kind] = lot.id;
+  }
+  return { seed, nodes, edges, removed, blocks, lots, landmarks, side, half: plan.size / 2 };
 }
 
-// Where a lot meets its road: the point on the road's middle line that vehicles drive to.
+// Splits a deep lot into the yard along its road and the body behind it, where the building stands.
+function addYard(lot) {
+  const { side } = lot.front;
+  const flat = side === 'north' || side === 'south';
+  if ((flat ? lot.z1 - lot.z0 : lot.x1 - lot.x0) < ROOMY) return;
+  const { x0, x1, z0, z1 } = lot;
+  lot.yard = { x0, x1, z0, z1 };
+  lot.body = { x0, x1, z0, z1 };
+  const cut = { north: ['z1', z0 + YARD, 'z0'], south: ['z0', z1 - YARD, 'z1'], west: ['x1', x0 + YARD, 'x0'], east: ['x0', x1 - YARD, 'x1'] };
+  const [inner, at, outer] = cut[side];
+  lot.yard[inner] = at;
+  lot.body[outer] = at;
+}
+
+// Where a lot meets its road: the nearest point on the road's middle line.
 function createFront(lot, { side, edge }, nodes) {
   const a = nodes[edge.a];
   const b = nodes[edge.b];
@@ -187,4 +203,4 @@ function createFront(lot, { side, edge }, nodes) {
   return { side, edge: edge.id, x, z };
 }
 
-if (typeof module !== 'undefined') module.exports = { TOWN, SERVICES, createRandom, createTown, isConnected, hasDetours };
+if (typeof module !== 'undefined') module.exports = { TOWN, LANDMARKS, createRandom, createTown, isConnected, hasDetours };

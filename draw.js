@@ -1,5 +1,5 @@
 'use strict';
-/* global THREE, TOWN, createRandom, glowMaterial */
+/* global THREE, TOWN, LANDMARKS, createRandom */
 // Turns a town's plan into shapes. Everything that stands still becomes one mesh, so it costs one draw call.
 
 const COLOURS = {
@@ -11,13 +11,14 @@ const COLOURS = {
   flatRoof: 0x9a958c,
   awnings: [0xc98a5a, 0x7f9a8a, 0xb08aa0],
   cars: [0xd9a441, 0x5878a8, 0x8a8f98, 0x6f8f5a, 0xb56a4a, 0x7d6a94, 0x3f4a5c, 0xcdbf9f],
-  clothes: [0xd98a3d, 0x4f6fb0, 0x8a5a9a, 0x5c8a4f, 0xc9b23f, 0x9a4f5c, 0x566070, 0xd9a3b0],
+  // Passers-by are dull on purpose: bright clothes are for the suspects.
+  clothes: [0x8a8378, 0x6d7480, 0x7a6a5c, 0x5e6a66, 0x9a9188, 0x4f5560],
   people: [{ skin: 0xf0c8a0, hair: 0x5a3a26 }, { skin: 0xb07a50, hair: 0x241a18 }, { skin: 0x7a4f35, hair: 0x15110f }, { skin: 0xe8b890, hair: 0xd0a850 }],
   tyre: 0x23252b, headlight: 0xfff3c4, taillight: 0x8a2f2a,
-  // Kept for things that you play with: nothing else in town may look like this.
-  ambulance: 0x12b5a6, white: 0xffffff,
-  // One for each ambulance. The clocks use green, orange and red, and the base teal.
-  fleet: [0xffd23f, 0xff5fc4, 0x4aa3ff, 0xa77bff, 0xf3ead2, 0x9a6a45],
+  // Only for suspects and what they are up to. Nothing else in town may look like this.
+  suspects: { red: 0xe5342b, yellow: 0xffd400, green: 0x1fbf3f, blue: 0x1f6bff, pink: 0xff5fc4, white: 0xffffff },
+  // Landmarks
+  water: 0x4fa8cf, stone: 0xcfcabd, sand: 0xe3cf98, gold: 0xc99a2e, dough: 0xc98f4e, icing: 0xe88fb5, tank: 0x9fb8c4, steel: 0x7d8790,
 };
 
 // Heights of the flat layers, in town units. They need gaps, or they flicker.
@@ -78,6 +79,7 @@ class Shapes {
     this.anchors = [];
     this.anchor = [0, 0, 1];
     this.tints = [];
+    this.raise = 0;          // added to every height
   }
 
   // What follows belongs to one thing, as big as this rectangle.
@@ -92,7 +94,7 @@ class Shapes {
     const own = colour === OWN;
     const paint = new THREE.Color(own ? 0xffffff : colour);
     for (const i of corners.length === 4 ? [0, 1, 2, 0, 2, 3] : [0, 1, 2]) {
-      this.positions.push(...corners[i]);
+      this.positions.push(corners[i][0], corners[i][1] + this.raise, corners[i][2]);
       this.normals.push(normal.x, normal.y, normal.z);
       this.colours.push(paint.r, paint.g, paint.b);
       this.anchors.push(...this.anchor);
@@ -143,14 +145,30 @@ class Shapes {
     if (side === 'west') this.face([[rect.x0 - out, y0, z + l], [rect.x0 - out, y0, z + r], [rect.x0 - out, y1, z + r], [rect.x0 - out, y1, z + l]], colour);
   }
 
-  // Rings of six corners stacked up, each [height, radius]. A radius of 0 closes the top.
-  stack(rings, colour, x = 0) {
-    const corner = ([y, radius], i) => [x + Math.cos(-i * Math.PI / 3) * radius, y, Math.sin(-i * Math.PI / 3) * radius];
+  // Rings of corners stacked up, each [height, radius]. A radius of 0 closes the top.
+  stack(rings, colour, x = 0, z = 0, sides = 6) {
+    const corner = ([y, radius], i) => [x + Math.cos(-i * 2 * Math.PI / sides) * radius, y, z + Math.sin(-i * 2 * Math.PI / sides) * radius];
     for (let ring = 1; ring < rings.length; ring++) {
       const [low, high] = [rings[ring - 1], rings[ring]];
-      for (let i = 0; i < 6; i++) {
+      for (let i = 0; i < sides; i++) {
         if (high[1] === 0) this.face([corner(low, i), corner(low, i + 1), corner(high, 0)], colour);
+        else if (low[1] === 0) this.face([corner(low, 0), corner(high, i + 1), corner(high, i)], colour);
         else this.face([corner(low, i), corner(low, i + 1), corner(high, i + 1), corner(high, i)], colour);
+      }
+    }
+  }
+
+  // A ring lying flat: its middle at height y, `radius` to the middle of the dough, which is `thick` in radius.
+  donut(x, y, z, radius, thick, top, bottom) {
+    const [round, tube] = [12, 6];
+    const corner = (i, k) => {
+      const [a, b] = [-i * 2 * Math.PI / round, k * 2 * Math.PI / tube];
+      const out = radius + Math.cos(b) * thick;
+      return [x + Math.cos(a) * out, y + Math.sin(b) * thick, z + Math.sin(a) * out];
+    };
+    for (let i = 0; i < round; i++) {
+      for (let k = 0; k < tube; k++) {
+        this.face([corner(i, k), corner(i + 1, k), corner(i + 1, k + 1), corner(i, k + 1)], k < tube / 2 ? top : bottom);
       }
     }
   }
@@ -204,19 +222,102 @@ function drawWindows(shapes, rect, side, y0, y1, wide, gap) {
   for (let i = 0; i < count; i++) shapes.onWall(rect, side, (i - (count - 1) / 2) * (wide + gap), wide, y0, y1, COLOURS.glass);
 }
 
+// The yard along the road stays open: people do things there.
 function drawPark(shapes, lot, random) {
   shapes.flat(lot, LAYER.lot, COLOURS.park);
-  const area = (lot.x1 - lot.x0) * (lot.z1 - lot.z0);
-  for (let i = Math.round(area / 16); i > 0; i--) {
-    shapes.tree(random.range(lot.x0 + 1.3, lot.x1 - 1.3), random.range(lot.z0 + 1.3, lot.z1 - 1.3), random.range(1.1, 1.8), random);
+  const { x0, x1, z0, z1 } = lot.body || lot;
+  for (let i = Math.round((x1 - x0) * (z1 - z0) / 11); i > 0; i--) {
+    shapes.tree(random.range(x0 + 1.3, x1 - 1.3), random.range(z0 + 1.3, z1 - 1.3), random.range(1.1, 1.8), random);
   }
+}
+
+// ---- landmarks, each in a rectangle of its own. They have to be easy to tell apart from above.
+const LANDMARK_LOOKS = {
+  pond(shapes, { x, z, size }) {
+    shapes.stack([[0, size * 1.02], [0.12, size * 0.98], [0.121, 0]], COLOURS.stone, x, z, 12);
+    shapes.stack([[0.13, size * 0.86], [0.2, 0]], COLOURS.water, x, z, 12);
+    for (const [dx, dz] of [[-0.35, 0.2], [0.3, -0.25], [0.25, 0.4]]) {
+      shapes.stack([[0.15, 0.35], [0.5, 0.42], [0.65, 0]], 0xf6f1e2, x + dx * size, z + dz * size);
+      shapes.box({ x0: x + dx * size + 0.2, x1: x + dx * size + 0.5, z0: z + dz * size - 0.12, z1: z + dz * size + 0.12 }, 0.5, 1, 0x3f7a48);
+    }
+  },
+  fountain(shapes, { x, z, size }) {
+    shapes.stack([[0, size * 0.95], [0.8, size * 0.95], [0.8, size * 0.78], [0.5, size * 0.78]], COLOURS.stone, x, z, 8);
+    shapes.stack([[0.6, size * 0.8], [0.61, 0]], COLOURS.water, x, z, 8);
+    shapes.stack([[0.5, 0.4], [2, 0.3], [2.2, 1.3], [2.5, 1.4], [2.5, 0]], COLOURS.stone, x, z, 8);
+    shapes.stack([[2.5, 0.5], [4.4, 0.25], [4.9, 0.6], [5.3, 0]], 0xcfeefa, x, z);
+  },
+  playground(shapes, { x, z, size }) {
+    const s = size / 2.4;
+    shapes.flat({ x0: x - size, x1: x + size, z0: z - size * 0.9, z1: z + size * 0.9 }, 0.05, COLOURS.sand);
+    // A slide with its tower
+    shapes.box({ x0: x - 2 * s, x1: x - 1 * s, z0: z - 1.4 * s, z1: z - 0.4 * s }, 0, 2.6, 0x5878a8, 0xd9a441);
+    shapes.face([[x - 1 * s, 2.5, z - 0.5 * s], [x + 1.5 * s, 0.2, z - 0.5 * s], [x + 1.5 * s, 0.2, z - 1.3 * s], [x - 1 * s, 2.5, z - 1.3 * s]], 0xd9a441);
+    // Swings
+    for (const at of [-1.6, 1.6]) shapes.box({ x0: x + at * s - 0.12, x1: x + at * s + 0.12, z0: z + 0.8 * s, z1: z + 1.1 * s }, 0, 2.6, 0x5878a8);
+    shapes.box({ x0: x - 1.7 * s, x1: x + 1.7 * s, z0: z + 0.85 * s, z1: z + 1.05 * s }, 2.5, 2.7, 0x5878a8);
+    for (const at of [-0.7, 0.7]) shapes.box({ x0: x + at * s - 0.35, x1: x + at * s + 0.35, z0: z + 0.7 * s, z1: z + 1.2 * s }, 0.8, 1, 0xd9a441);
+  },
+  statue(shapes, { x, z, size }) {
+    shapes.box({ x0: x - size * 0.7, x1: x + size * 0.7, z0: z - size * 0.7, z1: z + size * 0.7 }, 0, 0.5, COLOURS.stone);
+    shapes.box({ x0: x - 0.9, x1: x + 0.9, z0: z - 0.9, z1: z + 0.9 }, 0.5, 2.4, COLOURS.stone);
+    shapes.stack([[2.4, 0.7], [3.7, 0.85], [4.8, 0.45]], COLOURS.gold, x, z);
+    shapes.stack([[4.7, 0.3], [5.1, 0.6], [5.6, 0.6], [6, 0]], COLOURS.gold, x, z);
+    shapes.box({ x0: x + 0.4, x1: x + 0.8, z0: z - 0.2, z1: z + 0.2 }, 4.2, 6.8, COLOURS.gold); // one arm up
+  },
+  donut(shapes, { x, z, size }, rect, side) {
+    shapes.box(rect, 0, 3, 0xf3e3d0, COLOURS.flatRoof);
+    shapes.onWall(rect, side, 0, wallWidth(rect, side) * 0.8, 0.4, 1.8, COLOURS.glass);
+    shapes.onWall(rect, side, 0, wallWidth(rect, side), 2.1, 3, COLOURS.icing);
+    shapes.donut(x, 3.9, z, size * 0.62, size * 0.36, COLOURS.icing, COLOURS.dough);
+  },
+  gas(shapes, { x, z, size }, rect) {
+    shapes.flat(rect, 0.04, COLOURS.road);
+    const roof = { x0: x - size, x1: x + size, z0: z - size * 0.7, z1: z + size * 0.7 };
+    for (const [px, pz] of [[-0.8, -0.5], [0.8, -0.5], [-0.8, 0.5], [0.8, 0.5]]) {
+      shapes.box({ x0: x + px * size - 0.15, x1: x + px * size + 0.15, z0: z + pz * size - 0.15, z1: z + pz * size + 0.15 }, 0, 3.2, COLOURS.steel);
+    }
+    for (const at of [-0.35, 0.35]) shapes.box({ x0: x + at * size - 0.3, x1: x + at * size + 0.3, z0: z - 0.4, z1: z + 0.4 }, 0, 1.6, 0xd9a441);
+    shapes.box(roof, 3.2, 3.9, 0xb5503c, 0xe9e2d0);
+    shapes.box({ x0: x - size * 0.5, x1: x + size * 0.5, z0: z - size * 0.16, z1: z + size * 0.16 }, 3.9, 4, 0xb5503c);
+  },
+  church(shapes, { x, z, size }, rect) {
+    const walls = 0xeeeae0;
+    const flat = rect.x1 - rect.x0 >= rect.z1 - rect.z0;
+    const hall = flat ? { x0: x - size, x1: x + size * 1.1, z0: z - size * 0.62, z1: z + size * 0.62 } : { x0: x - size * 0.62, x1: x + size * 0.62, z0: z - size, z1: z + size * 1.1 };
+    shapes.box(hall, 0, 3, walls, COLOURS.roofs[2]);
+    shapes.gable(inset(hall, -0.25), 3, 2, COLOURS.roofs[2], walls);
+    const [tx, tz] = flat ? [hall.x0 + 0.9, z] : [x, hall.z0 + 0.9];
+    const spire = { x0: tx - 0.9, x1: tx + 0.9, z0: tz - 0.9, z1: tz + 0.9 };
+    shapes.box(spire, 0, 6, walls);
+    shapes.stack([[6, 1.35], [9, 0]], COLOURS.roofs[2], tx, tz, 4);
+    shapes.box({ x0: tx - 0.12, x1: tx + 0.12, z0: tz - 0.12, z1: tz + 0.12 }, 8.8, 10.4, COLOURS.gold);
+    shapes.box({ x0: tx - 0.5, x1: tx + 0.5, z0: tz - 0.12, z1: tz + 0.12 }, 9.5, 9.75, COLOURS.gold);
+  },
+  tower(shapes, { x, z, size }) {
+    for (const [px, pz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+      shapes.box({ x0: x + px * 1.2 - 0.15, x1: x + px * 1.2 + 0.15, z0: z + pz * 1.2 - 0.15, z1: z + pz * 1.2 + 0.15 }, 0, 6, COLOURS.steel);
+    }
+    const wide = Math.min(2.3, size);
+    shapes.stack([[5.6, wide * 0.8], [6.2, wide], [8.6, wide], [10, 0]], COLOURS.tank, x, z, 10);
+    shapes.stack([[7.1, wide + 0.04], [7.7, wide + 0.04]], 0xb5503c, x, z, 10);
+  },
+};
+function drawLandmark(shapes, lot) {
+  shapes.flat(lot, LAYER.lot, COLOURS.grass);
+  const rect = inset(lot.body, 0.5);
+  shapes.belongTo(rect);
+  const place = { x: (rect.x0 + rect.x1) / 2, z: (rect.z0 + rect.z1) / 2, size: Math.min(rect.x1 - rect.x0, rect.z1 - rect.z0) / 2 };
+  shapes.raise = LAYER.lot;
+  LANDMARK_LOOKS[lot.kind](shapes, place, rect, lot.front.side);
+  shapes.raise = 0;
 }
 
 function drawBuilding(shapes, lot, random) {
   const y = LAYER.lot;
   const wall = random.pick(COLOURS.walls);
   shapes.flat(lot, y, COLOURS.grass);
-  const rect = inset(lot, lot.kind === 'house' ? random.range(1, 1.5) : 0.7);
+  const rect = inset(lot.body || lot, lot.kind === 'house' && !lot.body ? random.range(1, 1.5) : 0.7);
   shapes.belongTo(rect);
   // The sun stands in the north-west, so the painted shade lies to the south-east.
   shapes.flat({ x0: rect.x0 + 0.3, x1: rect.x1 + 0.65, z0: rect.z0 + 0.3, z1: rect.z1 + 0.65 }, LAYER.shade, COLOURS.shade);
@@ -250,27 +351,6 @@ function drawBuilding(shapes, lot, random) {
     const z = random.range(rect.z0 + 1, rect.z1 - 2);
     shapes.box({ x0: x, x1: x + 1.2, z0: z, z1: z + 1.2 }, top, top + 0.8, wall);
   }
-}
-
-// A white block with a teal roof and a big white cross. Returns how high its lamps go.
-function drawBase(shapes, lot) {
-  const y = LAYER.lot;
-  const top = y + 4.6;
-  const rect = inset(lot, 0.9);
-  shapes.belongTo(rect);
-  shapes.flat(lot, y, COLOURS.pavement);
-  shapes.box(rect, y, top, COLOURS.white, COLOURS.ambulance);
-  for (const side of SIDES) {
-    shapes.onWall(rect, side, 0, wallWidth(rect, side), top - 1.2, top, COLOURS.ambulance);
-    if (side !== lot.front.side) drawWindows(shapes, rect, side, y + 1.1, y + 2.4, 1.1, 0.8);
-  }
-  const wide = wallWidth(rect, lot.front.side);
-  for (const at of [-1, 1]) shapes.onWall(rect, lot.front.side, at * wide * 0.23, wide * 0.38, y, y + 2.6, COLOURS.road);
-  const arm = Math.min(rect.x1 - rect.x0, rect.z1 - rect.z0) * 0.36;
-  const thick = arm * 0.34;
-  shapes.box({ x0: lot.x - arm, x1: lot.x + arm, z0: lot.z - thick, z1: lot.z + thick }, top, top + 0.6, COLOURS.white);
-  shapes.box({ x0: lot.x - thick, x1: lot.x + thick, z0: lot.z - arm, z1: lot.z + arm }, top, top + 0.601, COLOURS.white);
-  return top;
 }
 
 function drawStreets(shapes, town) {
@@ -327,49 +407,30 @@ function drawStreets(shapes, town) {
 
 const townMaterial = clipToTable(new THREE.MeshLambertMaterial({ vertexColors: true }));
 
-// Returns a group in town units, with what the game needs to reach: each base's lamps and outline.
+const glowMaterial = clipToTable(new THREE.MeshBasicMaterial({ vertexColors: true })); // for things painted on the ground
+
+// Returns a group in town units.
 function drawTown(town) {
   const group = new THREE.Group();
   const shapes = new Shapes();
   const random = createRandom(town.seed + 2);
   drawStreets(shapes, town);
-  const bases = {};
   for (const lot of town.lots) {
-    if (lot.kind === 'park') drawPark(shapes, lot, random);
-    else if (lot.kind !== 'service') drawBuilding(shapes, lot, random);
-    else {
-      const top = drawBase(shapes, lot);
-      const lamps = [-1, 1].map((side) => {
-        const ball = new THREE.SphereGeometry(0.75, 10, 6)
-          .translate(lot.x + side * ((lot.x1 - lot.x0) / 2 - 1.8), top + 0.4, lot.z + side * ((lot.z1 - lot.z0) / 2 - 1.8));
-        const { count } = ball.attributes.position;
-        ball.setAttribute('anchor', new THREE.Float32BufferAttribute(Array.from({ length: count }, () => shapes.anchor).flat(), 3));
-        const lamp = new THREE.Mesh(ball, clipToTable(new THREE.MeshBasicMaterial({ color: 0xffffff })));
-        group.add(lamp);
-        return lamp;
-      });
-      const outline = new Shapes();
-      const outer = inset(lot, -0.9);
-      for (const strip of [{ ...outer, z1: lot.z0 }, { ...outer, z0: lot.z1 }, { ...outer, x1: lot.x0 }, { ...outer, x0: lot.x1 }]) {
-        outline.flat(strip, LAYER.glow, 0xffffff);
-      }
-      const glow = new THREE.Mesh(outline.build(), clipToTable(new THREE.MeshBasicMaterial({ color: 0xffffff })));
-      glow.visible = false;
-      group.add(glow);
-      bases[lot.service] = { lot, lamps, glow, centre: new THREE.Vector3(lot.x, top / 2, lot.z) };
-    }
+    if (LANDMARKS.includes(lot.kind)) drawLandmark(shapes, lot);
+    else if (lot.kind === 'park') drawPark(shapes, lot, random);
+    else drawBuilding(shapes, lot, random);
   }
-  group.add(new THREE.Mesh(shapes.build(), townMaterial));
-  // The edge of the table decides what shows, and three.js can't know that.
-  for (const part of group.children) part.frustumCulled = false;
-  return { group, bases };
+  const mesh = new THREE.Mesh(shapes.build(), townMaterial);
+  mesh.frustumCulled = false; // the edge of the table decides what shows, and three.js can't know that
+  group.add(mesh);
+  return group;
 }
 
-function disposeTown({ group }) {
+// Every material here is shared, so only the shapes go.
+function disposeTown(group) {
   for (const part of group.children) {
     part.geometry.dispose();
     if (part.isInstancedMesh) part.dispose();
-    if (part.material !== townMaterial && part.material !== movingMaterial && part.material !== glowMaterial) part.material.dispose();
   }
   group.removeFromParent();
 }
@@ -437,8 +498,7 @@ function drawTraffic(traffic, group) {
     for (const { mesh, things } of cars) {
       things.forEach((car, i) => {
         turn.setFromEuler(angles.set(0, car.angle, 0));
-        const y = car.state === 'driving' ? LAYER.paint : LAYER.lot;
-        mesh.setMatrixAt(i, matrix.compose(place.set(car.x, y + 0.01, car.z), turn, size.setScalar(car.size)));
+        mesh.setMatrixAt(i, matrix.compose(place.set(car.x, LAYER.paint + 0.01, car.z), turn, size));
       });
       mesh.instanceMatrix.needsUpdate = true;
     }
@@ -446,10 +506,10 @@ function drawTraffic(traffic, group) {
       things.forEach((person, i) => {
         // They waddle: a lean to each side and a small hop with every step.
         const step = person.walking ? Math.sin(person.steps * 3) : 0;
-        turn.setFromEuler(angles.set(step * 0.16, person.angle, person.lie * Math.PI / 2));
+        turn.setFromEuler(angles.set(step * 0.16, person.angle, 0));
         const onRoad = person.walking && person.link.crossing >= 0;
-        const y = (onRoad ? LAYER.paint : LAYER.lot) + 0.01 + Math.abs(step) * 0.18 + person.lift + Math.min(1, person.lie) * 0.45;
-        mesh.setMatrixAt(i, matrix.compose(place.set(person.x, y, person.z), turn, size.setScalar(person.size)));
+        const y = (onRoad ? LAYER.paint : LAYER.lot) + 0.01 + Math.abs(step) * 0.18;
+        mesh.setMatrixAt(i, matrix.compose(place.set(person.x, y, person.z), turn, size));
       });
       mesh.instanceMatrix.needsUpdate = true;
     }

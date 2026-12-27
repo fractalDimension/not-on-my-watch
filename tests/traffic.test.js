@@ -29,7 +29,7 @@ function watch(seed, seconds, dt, change = () => {}) {
   const traffic = createTraffic(plan.createTown(seed));
   change(traffic);
   const { cars, town } = traffic;
-  const people = traffic.people.filter(({ state }) => state === 'walking'); // drivers stay in their cars
+  const people = traffic.people;
   const idle = new Map([...cars, ...people].map((one) => [one, 0]));
   const result = { carWait: 0, personWait: 0, driven: 0, slowest: Infinity };
   const driven = new Map(cars.map((car) => [car, 0]));
