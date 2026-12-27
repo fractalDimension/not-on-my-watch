@@ -22,9 +22,9 @@ const clamp = THREE.MathUtils.clamp;
 
 // ---- what is kept in this browser between visits
 let save = freshSave();
-try { save = readSave(localStorage.getItem('oh-crap-save')); } catch { /* a browser that keeps nothing */ }
+try { save = readSave(localStorage.getItem('not-on-my-watch-save')); } catch { /* a browser that keeps nothing */ }
 function keep() {
-  try { localStorage.setItem('oh-crap-save', JSON.stringify(save)); } catch { /* the same */ }
+  try { localStorage.setItem('not-on-my-watch-save', JSON.stringify(save)); } catch { /* the same */ }
 }
 
 // ---- renderer. The scale is for the Quest 2; ?scale=1 goes back to the browser's own size.
@@ -654,9 +654,9 @@ function listLevels(picked) {
   $('best').textContent = save.best ? ` · best score ${save.best}` : '';
 }
 // Remembered for when there is a darker mode.
-try { $('dark').checked = localStorage.getItem('oh-crap-dark') === 'yes'; } catch { /* a browser that keeps nothing */ }
+try { $('dark').checked = localStorage.getItem('not-on-my-watch-dark') === 'yes'; } catch { /* a browser that keeps nothing */ }
 $('dark').addEventListener('change', () => {
-  try { localStorage.setItem('oh-crap-dark', $('dark').checked ? 'yes' : 'no'); } catch { /* the same */ }
+  try { localStorage.setItem('not-on-my-watch-dark', $('dark').checked ? 'yes' : 'no'); } catch { /* the same */ }
 });
 canvas.addEventListener('pointerdown', (event) => {
   readMouse(event);

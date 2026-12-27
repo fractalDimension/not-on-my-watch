@@ -1,24 +1,10 @@
-# Oh Crap
+# Not On My Watch
 
 A VR game for the Meta Quest 2 browser, also playable on a laptop with mouse and keyboard.
-You look down on a small town, and send ambulances to people who have had an accident, before their time runs out.
+You look down on a small town while callers report a crime, and find the culprit from their clues. The fewer clues you need, the more points you get.
 It is a plain web page: three.js draws it and WebXR puts it in the headset. There is no build step.
 
-This version (v0.5.1) has levels, a health bar, a score, and hints for new players.
-
-- Save enough people to finish a level before the health bar is empty. Everyone you lose takes a fifth of it, and everyone you save gives a little back.
-- Each level is a new town. The first ones are small and slow; later ones are bigger, faster and come with bursts of accidents.
-- A rescue is worth 100 points, plus 2 for every second that was left. Saving people in a row multiplies that by up to 3, and losing someone starts over.
-- After a lost level you try it again, with the score you had when it began. You can start from any level you have reached.
-- A bouncing hand shows what to do next. Each hint stops for good once you have done it, and the menu can bring them back.
-
-- A marker above each accident shows how long is left. At the edge of the table it points to one that is out of view.
-- Choose the ambulance building, an ambulance or its place on the board, then an accident.
-- Each ambulance has its own colour, on its roof, its route and the marker of the accident that it is going to.
-- Its badge and its place on the board show what it is doing: "!" on its way, an hourglass while loading, a face with a patient on board, a house when it is free and heading home, and Zz at the base.
-- Moving arrows lead to an accident, and a solid line leads to the hospital. Routes that share a road run side by side.
-- Two cars that are close crash into each other, and some drivers don't stop for people on a crossing.
-- Choose an ambulance with a patient, then the boot, to throw the patient out. Choosing another accident does both at once.
+This version (v0.1.0) is only the starting point: a copy of Oh Crap v0.5.1 under a new name. It still plays as the ambulance game.
 
 ## Play
 
