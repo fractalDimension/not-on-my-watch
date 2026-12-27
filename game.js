@@ -1,7 +1,7 @@
 'use strict';
 /* global THREE, SIZES, createTown, drawTown, edge, createLife, stepLife, Cast, drawLife, createCase, Watch, HEIGHT, paintBoard, paintPause */
 
-const VERSION = '0.3.0';
+const VERSION = '0.4.0';
 const VR_LIFT = 0.15;      // metres added to the real height in a headset
 const DEAD_ZONE = 0.15;
 const TABLE = 0.95;        // metres from the middle of the table to its edge
@@ -87,7 +87,7 @@ function openTown(seed) {
   townMesh = drawTown(town);
   townMesh.add(cast.group);
   table.add(townMesh);
-  life = createLife(town, found.suspects);
+  life = Object.assign(createLife(town, found.suspects), { trail: found.trail });
   watch.open(town, townMesh, found);
   for (let i = 0; i < 90; i++) stepLife(life, 1 / 30); // so that the cars are on their way
   Object.assign(wanted, fresh());
@@ -251,7 +251,7 @@ function aimMouse() {
   caster.setFromCamera(new THREE.Vector2(mouse.x / innerWidth * 2 - 1, 1 - mouse.y / innerHeight * 2), camera);
   return watch.aim(caster.ray, false);
 }
-for (const [name, panel] of [['calls', watch.calls], ['phone', watch.phone], ['dial', watch.dial]]) $(name).append(panel.canvas);
+for (const [name, panel] of [['calls', watch.calls], ['phone', watch.phone]]) $(name).append(panel.canvas);
 $('phone').addEventListener('click', () => { $('phone').blur(); if (isSteering()) watch.pressPhone(nextCase); });
 canvas.addEventListener('wheel', (event) => {
   event.preventDefault();

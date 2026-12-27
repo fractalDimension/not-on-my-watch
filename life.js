@@ -9,31 +9,37 @@ const CAR = { long: 2.3, wide: 1.15, gap: 0.6, speed: 4.5, push: 5, lane: 0.8 };
 const CROSSING = 1.05;       // how far a crossing reaches into a road, from the junction
 const WALK = { speed: 1.25, inset: 0.28, patience: 2 };
 
-// The six colours of suspects' clothes. Ordinary pedestrians only wear dull ones.
+// The six colours of clothes that suspects wear. Ordinary pedestrians only wear dull ones.
 const SHIRTS = ['red', 'blue', 'green', 'yellow', 'purple', 'white'];
 
-// What suspects are up to, where they may do it, and how they move about their spot.
-const CRIMES = {
-  gnome: { places: ['homes', 'flats'], motion: 'pace', pace: 0.55 },
+// What people at a fixed spot are up to, where they may do it, and how they move about there.
+const OPEN = ['homes', 'flats', 'park', 'church', 'tower'];
+const ACTS = {
+  stroll: { places: [...OPEN, 'statue', 'pond', 'playground', 'shops', 'busStop'], motion: 'pace', pace: 0.45 },
+  digging: { places: OPEN, motion: 'stay' },
+  sprinkler: { places: [...OPEN, 'playground'], motion: 'stay' },
+  easel: { places: [...OPEN, 'statue', 'playground', 'shops'], motion: 'stay' },
+  sunbathing: { places: [...OPEN, 'pond'], motion: 'still' },
   pigeons: { places: ['park', 'statue', 'church', 'shops'], motion: 'stay' },
   mowing: { places: ['homes', 'church', 'flats', 'tower'], motion: 'pace', pace: 0.7 },
-  fence: { places: ['homes', 'flats', 'tower'], motion: 'shuffle' },
   trash: { places: ['homes', 'flats', 'shops'], motion: 'shuffle' },
   tuba: { places: ['park', 'statue', 'busStop', 'shops', 'playground'], motion: 'stay' },
-  bathing: { places: ['fountain'], motion: 'stay' },
   goose: { places: ['pond', 'park', 'playground', 'tower'], motion: 'circle' },
+  // Whoever calls, beside what is left of the scene of the crime
+  robbed: { places: ['homes'], motion: 'still' },
+  bathed: { places: ['fountain'], motion: 'still' },
+  painted: { places: ['homes'], motion: 'still' },
 };
 // Where there is room on a block, seen with its front to the south, and how far one can move there.
 const SPOTS = {
   park: [[0, 0, 1]], statue: [[0, 3, 0.8]], church: [[1, 3.2, 0.8]], tower: [[0, 3, 0.9]], pond: [[3.1, 3.1, 0.6]],
-  fountain: [[0, 2, 0]], playground: [[0, -0.1, 0.8]], shops: [[0, 3.5, 0.6]], flats: [[-2, 2.6, 0.9], [2.2, -2.7, 0.9]],
+  fountain: [[3.1, 3.1, 0.4]], playground: [[0, -0.1, 0.8]], shops: [[0, 3.5, 0.6]], flats: [[-2, 2.6, 0.9], [2.2, -2.7, 0.9]],
 };
 
-// The suspects of a case, or else some random ones.
-function createLife(town, cast = null) {
+function createLife(town, suspects = []) {
   const random = createRandom(town.seed + 2);
-  const { cars, walkers, suspects } = CROWDS[town.size];
-  const life = { time: 0, random, suspects: cast || placeSuspects(town, random, suspects) };
+  const { cars, walkers } = CROWDS[town.size];
+  const life = { time: 0, random, suspects };
   life.traffic = createTraffic(town, random, cars);
   life.walkers = createWalkers(town, random, walkers, life);
   return life;
@@ -263,29 +269,9 @@ function findSpots({ blocks, busStop }) {
     }));
   });
 }
-// One suspect on a block at most. Every crime is committed before any comes again, and then in another colour.
-function placeSuspects(town, random, count) {
-  const suspects = [];
-  const spots = random.shuffle(findSpots(town));
-  const crimes = [1, 2, 3].flatMap(() => random.shuffle(Object.keys(CRIMES)));
-  const worn = Object.fromEntries(random.shuffle(SHIRTS).map((shirt) => [shirt, 0]));
-  for (const crime of crimes) {
-    if (suspects.length === count) break;
-    const spot = spots.find(({ block, place }) => CRIMES[crime].places.includes(place) && !suspects.some((other) => other.block === block));
-    if (!spot) continue;
-    const twins = suspects.filter((other) => other.crime === crime);
-    const shirt = Object.keys(worn).filter((colour) => !twins.some((other) => other.shirt === colour)).sort((one, other) => worn[one] - worn[other])[0];
-    worn[shirt]++;
-    suspects.push({
-      id: suspects.length, crime, shirt, person: random.pick(['man', 'woman']), look: random.integer(0, 9999), ...spot,
-      angle: (spot.facing === undefined ? random.integer(0, 3) : spot.facing + 2 * random.integer(0, 1)) * Math.PI / 2, phase: random() * 20,
-    });
-  }
-  return suspects;
-}
 // Where a suspect is at a certain time, and which way they face. They never leave their spot.
-function whereIs({ crime, x, z, room, angle, phase }, time) {
-  const { motion, pace } = CRIMES[crime];
+function whereIs({ act, x, z, room, angle, phase }, time) {
+  const { motion, pace } = ACTS[act];
   const t = time + phase;
   const [sin, cos] = [Math.sin(angle), Math.cos(angle)];
   if (motion === 'pace') {   // to and fro
@@ -302,7 +288,7 @@ function whereIs({ crime, x, z, room, angle, phase }, time) {
     const aside = Math.sin(t * 0.9) * Math.min(0.5, room);
     return { x: x + cos * aside, z: z - sin * aside, heading: angle, isWalking: Math.abs(Math.cos(t * 0.9)) > 0.4 };
   }
-  return { x, z, heading: angle + Math.sin(t * 0.7) * 0.5, isWalking: false };
+  return { x, z, heading: angle + (motion === 'still' ? 0 : Math.sin(t * 0.7) * 0.5), isWalking: false };
 }
 
-if (typeof module !== 'undefined') module.exports = { CROWDS, CAR, CROSSING, CRIMES, SHIRTS, placeSuspects, createLife, stepLife, whereIs };
+if (typeof module !== 'undefined') module.exports = { CROWDS, CAR, CROSSING, ACTS, SHIRTS, createLife, stepLife, whereIs, findSpots, createSidewalks };

@@ -1,10 +1,10 @@
 # Not On My Watch
 
 A silly neighborhood watch game for the Meta Quest 2 browser. It also plays on a laptop.
-A random town stands on a round table. Cars and pedestrians go about their day while suspects commit petty crimes.
-Neighbors call in about one of them, and every call narrows it down. Drop a pin on the culprit, and press the check mark over it to confirm.
-A close pin scores up to 1,000 points, and a catch counts up to three times as much the fewer calls you needed.
-The dial shows how well the things around your pin match the calls. It does not know where the culprit is.
+A random town stands on a round table. Cars and pedestrians go about their day while somebody commits a petty crime.
+A neighbor calls you to the scene. Follow the trail, look at the marks on people, and find the one who fits and has no innocent explanation.
+Everything you need is there from the start; up to three more calls help you read it. Drop a pin on the culprit, and press the check mark over it to confirm.
+A close pin scores up to 1,000 points, and a catch counts up to three times as much the sooner you make it. The culprit gets away after two and a half minutes.
 
 Play: https://fractaldimension.github.io/not-on-my-watch/ (or open `index.html`)
 

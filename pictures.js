@@ -275,8 +275,8 @@ function drawIcons(ctx, icons, shirts, names, x, y, room) {
   });
 }
 
-// The newest call in a speech bubble, and below it one card for each call: what it told, and the bonus for stopping there.
-function drawCalls(ctx, { clues, heard, result }, { icons, shirts, bonuses, share, tally }) {
+// The newest call in a speech bubble, and below it one card for each call, and the time bonus.
+function drawCalls(ctx, { clues, heard, result }, { icons, shirts, bonus, share, tally }) {
   tile(ctx, PAPER, 0, 0, 1200, 400, 44);
   ctx.beginPath();
   ctx.moveTo(1080, 398);
@@ -316,14 +316,24 @@ function drawCalls(ctx, { clues, heard, result }, { icons, shirts, bonuses, shar
     ctx.fillText('All quiet in the neighborhood…', 600, 200);
   }
   clues.forEach(({ pictures }, i) => {
-    const [x, isNow, isHeard] = [i * 242, i === heard - 1, i < heard];
-    tile(ctx, isNow ? LIT : isHeard ? '#3a4867' : '#1c2740', x, 430, 232, 210, 26);
-    if (isHeard) drawIcons(ctx, icons, shirts, pictures, x + 44, 440, 144);
-    ctx.fillStyle = isNow ? INK : isHeard ? '#8492b0' : '#c9d2e6';
-    ctx.textAlign = 'center';
-    ctx.font = `800 ${isHeard ? 42 : 60}px ${FONT}`;
-    ctx.fillText(`×${bonuses[i]}`, x + 116, isHeard ? 613 : 535);
+    // After the case all cards turn over, so that you see what you missed.
+    const [x, isNow, isShown] = [i * 242, i === heard - 1 && !result, i < heard || Boolean(result)];
+    tile(ctx, isNow ? LIT : isShown ? '#3a4867' : '#1c2740', x, 430, 232, 210, 26);
+    if (isShown) drawIcons(ctx, icons, shirts, pictures, x + 14, 433, 204);
+    else {
+      ctx.globalAlpha = 0.35;
+      drawResult(ctx, 'phone', x + 66, 485, 100);
+      ctx.globalAlpha = 1;
+    }
   });
+  // The bonus, and how much of it is left
+  tile(ctx, '#1c2740', 968, 430, 232, 210, 26);
+  ctx.fillStyle = bonus > 1 ? LIT : '#8492b0';
+  ctx.textAlign = 'center';
+  ctx.font = `800 84px ${FONT}`;
+  ctx.fillText(`×${bonus.toFixed(1)}`, 1084, 520);
+  tile(ctx, '#3a4867', 998, 582, 172, 22, 11);
+  if (bonus > 1) tile(ctx, LIT, 998, 582, Math.max(22, 172 * (bonus - 1) / 2), 22, 11);
 }
 
 // The phone, with the time until the next call around it. After a case it becomes the button for the next one.
@@ -342,41 +352,4 @@ function drawPhone(ctx, { isDone, canCall, share, isLast }) {
   ctx.arc(128, 128, 110, -Math.PI / 2, -Math.PI / 2 + share * Math.PI * 2);
   ctx.stroke();
   drawResult(ctx, 'phone', 68, 68, 120);
-}
-
-// Cold on one side, hot on the other. Without a pin the needle rests.
-function drawDial(ctx, heat, isOn) {
-  tile(ctx, '#141e32', 0, 0, 512, 300, 36);
-  const colours = ['#3f8cff', '#59b7e8', '#c9cfd8', '#ffb347', '#ff7a2f', '#f0342c'];
-  ctx.lineCap = 'butt';
-  ctx.lineWidth = 58;
-  ctx.globalAlpha = isOn ? 1 : 0.35;
-  colours.forEach((colour, i) => {
-    ctx.strokeStyle = colour;
-    ctx.beginPath();
-    ctx.arc(256, 252, 178, Math.PI * (1 + i / 6) + 0.015, Math.PI * (1 + (i + 1) / 6) - 0.015);
-    ctx.stroke();
-  });
-  // A snowflake and a flame
-  ctx.lineCap = 'round';
-  ctx.strokeStyle = '#a9d3ff';
-  ctx.lineWidth = 6;
-  for (let i = 0; i < 3; i++) {
-    const [x, y] = [Math.cos(i * Math.PI / 3) * 24, Math.sin(i * Math.PI / 3) * 24];
-    ctx.beginPath();
-    ctx.moveTo(42 - x, 44 - y);
-    ctx.lineTo(42 + x, 44 + y);
-    ctx.stroke();
-  }
-  ctx.fillStyle = '#ff7a2f';
-  ctx.fill(new Path2D('M470 14Q500 40 492 62Q486 80 468 80Q448 78 446 58Q446 44 456 36Q458 48 466 48Q476 40 470 14Z'));
-  ctx.globalAlpha = 1;
-  const angle = Math.PI * (1 + (isOn ? heat : 0) * 0.94 + 0.03);
-  ctx.strokeStyle = isOn ? '#ffffff' : '#5b6680';
-  ctx.lineWidth = 14;
-  ctx.beginPath();
-  ctx.moveTo(256, 252);
-  ctx.lineTo(256 + Math.cos(angle) * 170, 252 + Math.sin(angle) * 170);
-  ctx.stroke();
-  dot(ctx, isOn ? '#ffffff' : '#5b6680', [256, 252], 24);
 }

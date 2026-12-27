@@ -1,10 +1,12 @@
 'use strict';
-/* global THREE, TABLE, LIT, GOOD, BAD, CLOTHES, HEIGHT, BONUS, PACE, CALLS, DIAL_REACH, LANDMARKS, CRIMES, CROWDS, edge, cutAtEdge, townMaterial,
-   Panel, picture, dot, drawCalls, drawPhone, drawDial, drawSample, drawCage, drawLife,
-   createRound, stepRound, hearCall, dropPin, confirmPin, readDial */
-// What you see and press during a case: the calls, the phone, the dial, the pin and the result.
+/* global THREE, TABLE, LIT, GOOD, BAD, CLOTHES, HEIGHT, CALLS, SCORE, LANDMARKS, CRIMES, edge, cutAtEdge, townMaterial,
+   Panel, picture, dot, drawCalls, drawPhone, drawSample, drawCage, drawLife,
+   createRound, stepRound, hearCall, dropPin, confirmPin, bonusAt, waitShare */
+// What you see and press during a case: the calls, the phone, the pin and the result.
 
 const hex = (colour) => `#${colour.toString(16).padStart(6, '0')}`;
+// The innocent wear their marks in the pictures too.
+const CRIME_OF = Object.fromEntries(Object.values(CRIMES).map(({ explained }) => [explained.act, explained.marks]));
 const PIN = { high: 0.13, badge: 0.19 }; // metres above the table
 
 // Takes a picture of every place and person that a call may show, with the game's own models.
@@ -39,19 +41,31 @@ function takePictures(renderer, cast) {
     mesh.geometry.dispose();
   }
   studio.add(cast.group);
-  const pose = (crime, person, look) => drawLife(cast, {
+  const pose = (act, marks = [], look = 8) => drawLife(cast, {
     time: 0.35, traffic: { cars: [] }, walkers: [],
-    suspects: [{ crime, person, look, shirt: 'none', place: 'park', block: 0, x: 0, z: 0, room: 1, angle: 0, phase: 0 }],
+    suspects: [{ act, marks, person: 'man', look, shirt: 'none', place: act === 'bathed' ? 'fountain' : 'park', block: 0, x: 0, z: 0, room: 1, angle: 0, phase: 0 }],
   }, { blocks: [{ x: 0, z: 0 }] }, () => 1, 0);
-  for (const crime of Object.keys(CRIMES)) {
-    pose(crime, 'man', 8);
-    const [away, high, aim, aside] = { gnome: [13, 7, 2.6, 0.3], tuba: [13, 8, 2.6, 0.5], fence: [11, 6, 1.4, 2.6], goose: [11, 6, 1.5, 2], bathing: [9, 6, 1.6, 0.6] }[crime] || [11, 7, 1.4, 0.75];
-    shoot(crime, away, high, aim, aside);
+  const people = { robbed: [12, 7, 2, 0.4], painted: [12, 7, 1.9, 2.7], digging: [11, 7, 1.4, 0.75], sprinkler: [12, 7, 1.7, 0.6], easel: [12, 6, 1.6, 0.9], sunbathing: [12, 7, 1.7, 0.6] };
+  for (const [act, view] of Object.entries(people)) {
+    pose(act, CRIME_OF[act] || []);
+    shoot(act, ...view);
   }
-  for (const person of ['man', 'woman']) {
-    pose('pigeons', person, person === 'man' ? 14 : 29);
-    cast.only(['body', 'skirt', 'head', 'short', 'long', 'leg', 'arm']);
-    shoot(person, 8, 3.5, 1.6, 0.5);
+  pose('bathed');            // the suds and the duck alone tell it best
+  cast.only(['suds', 'duck']);
+  const water = new THREE.Mesh(drawSample('fountain'), townMaterial);
+  studio.add(water);
+  shoot('bathed', 17, 15, 1.4);
+  studio.remove(water);
+  water.geometry.dispose();
+  const closeUps = { mud: [5, 2.4, 0.7, 0.7], barefoot: [5, 2.4, 0.7, 0.7], wet: [9, 4.5, 1.3, 0.5], bundle: [8, 4, 1.6, 0.8], pink: [7, 3.5, 2, 0.4], glove: [6, 3, 1.3, -0.6] };
+  for (const [mark, view] of Object.entries(closeUps)) {
+    pose('stroll', [mark]);
+    shoot(mark, ...view);
+  }
+  for (const kind of new Set(Object.values(CRIMES).map(({ trail }) => trail))) {
+    const steps = Array.from({ length: 8 }, (_, i) => ({ x: i % 2 ? 0.25 : -0.25, z: 3 - i * 0.95, heading: Math.PI, isRoad: false }));
+    drawLife(cast, { time: 0, suspects: [], walkers: [], traffic: { cars: [] }, trail: { kind, steps, shown: 8 } }, null, () => 1, 0);
+    shoot(`${kind}Prints`, 7, 9, 0, 0.5);
   }
   studio.remove(cast.group);
   return icons;
@@ -66,18 +80,14 @@ class Watch {
     this.tally = { cases: 0, caught: 0, points: 0 };
     this.round = null;
     this.time = 0;             // since the result
-    this.heat = 0;             // where the needle is; it follows the dial a little later
 
     this.calls = new Panel(1200, 640, 1.5);
     this.phone = new Panel(256, 256, 0.36);
-    this.dial = new Panel(512, 300, 0.44);
     this.calls.mesh.position.set(0, 0.72, -TABLE - 0.3);
     this.calls.mesh.rotation.x = -0.2;
     this.phone.mesh.position.set(1.02, 0.62, -TABLE - 0.12);
     this.phone.mesh.rotation.set(-0.2, -0.45, 0, 'YXZ');
-    this.dial.mesh.position.set(0, 0.03, TABLE + 0.16);
-    this.dial.mesh.rotation.x = -0.95;
-    this.boards = [this.calls.mesh, this.phone.mesh, this.dial.mesh];
+    this.boards = [this.calls.mesh, this.phone.mesh];
     table.add(...this.boards);
 
     // ---- things on the table. They stay as large as they are, however far you zoom in.
@@ -111,7 +121,7 @@ class Watch {
       table.add(mesh);
       return mesh;
     };
-    this.circle = cut(new THREE.RingGeometry(DIAL_REACH - 0.3, DIAL_REACH, 64).rotateX(-Math.PI / 2), 0xffffff, 0.75);
+    this.circle = cut(new THREE.RingGeometry(SCORE.caught - 0.2, SCORE.caught, 64).rotateX(-Math.PI / 2), 0xffffff, 0.75);
     this.line = cut(new THREE.BoxGeometry(0.01, 0.004, 1).translate(0, 0, 0.5), 0xffffff, 0.95);
     this.cage = new THREE.Mesh(drawCage(), townMaterial);
     this.cage.frustumCulled = false;
@@ -120,7 +130,6 @@ class Watch {
   open(town, townMesh, found) {
     this.round = createRound(town, found);
     this.time = 0;
-    this.heat = 0;
     townMesh.add(this.cage);
   }
 
@@ -186,12 +195,11 @@ class Watch {
       stepRound(round, dt);
       if (round.result) this.finish();
     }
-    this.heat += (readDial(round) - this.heat) * (1 - Math.exp(-dt * 7));
   }
 
   draw(target, isPlaying) {
     const { round, table } = this;
-    const { result, pin, culprit, heard, clock } = round;
+    const { result, pin, culprit, heard, time } = round;
     const at = (x, z, high = 0) => this.toTable(x, HEIGHT.ground, z).add(new THREE.Vector3(0, high, 0));
     const isInside = (x, z) => this.shows(x, z, 0.01) > 0;
 
@@ -233,12 +241,10 @@ class Watch {
 
     // ---- the panels
     const share = Math.min(1, Math.ceil(Math.max(0, this.time - 0.6) * 12) / 12); // the points count up
-    this.calls.paint(`${round.town.seed} ${heard} ${result ? share : ''}`, (ctx) => drawCalls(ctx, round, { icons: this.icons, shirts: this.shirts, bonuses: BONUS, share, tally: this.tally }));
-    const wait = heard === 0 ? PACE.first : heard < CALLS ? PACE.between : PACE.last;
-    const left = Math.ceil(Math.max(0, clock) / wait * 60) / 60;
+    const bonus = result ? result.bonus : bonusAt(time);
+    this.calls.paint(`${round.town.seed} ${heard} ${result ? share : bonus}`, (ctx) => drawCalls(ctx, round, { icons: this.icons, shirts: this.shirts, bonus, share, tally: this.tally }));
+    const left = Math.ceil(waitShare(round) * 60) / 60;
     this.phone.paint(result ? 'done' : `${heard === CALLS} ${left}`, (ctx) => drawPhone(ctx, { isDone: Boolean(result), canCall: heard < CALLS, share: left, isLast: heard === CALLS }));
-    const heat = Math.round(this.heat * 60) / 60;
-    this.dial.paint(`${Boolean(pin)} ${heat}`, (ctx) => drawDial(ctx, heat, Boolean(pin)));
     table.updateMatrixWorld();
   }
 }

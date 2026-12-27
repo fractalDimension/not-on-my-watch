@@ -1,66 +1,96 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { LANDMARKS, createTown } = require('../town.js');
-const { CROWDS } = require('../life.js');
-const rules = require('../cases.js');
-const { CALLS, PACE, BONUS, STREET, SCORE, LEFT, NAMES, matches, createCase, createRound, stepRound, hearCall, dropPin, confirmPin, distancePoints, readDial } = rules;
+const { createTown } = require('../town.js');
+const { CROWDS, ACTS, whereIs } = require('../life.js');
+const {
+  CRIMES, CLOCK, CALLS, STREET, SCORE, fits, createCase, createRound, stepRound, hearCall, dropPin, confirmPin, distancePoints, bonusAt, waitShare,
+} = require('../cases.js');
 
 const SIZES = Object.keys(CROWDS);
 const all = Array.from({ length: 450 }, (_, i) => createTown(i + 1, SIZES[i % 3])).map((town) => ({ town, made: createCase(town) }));
 const cases = all.filter(({ made }) => made);
+const gap = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
 
-test('nearly every town gives a case', (t) => {
+test('nearly every town gives a case, and every crime gets its turn', (t) => {
   t.diagnostic(`${all.length - cases.length} of ${all.length} towns had none`);
   assert.ok(cases.length > all.length * 0.97);
+  for (const crime of Object.keys(CRIMES)) assert.ok(cases.filter(({ made }) => made.crime === crime).length > cases.length * 0.2, crime);
 });
 
-test('every call is true, rules someone out, and the last leaves only the culprit', () => {
-  for (const { town, made: { suspects, culprit, clues } } of cases) {
-    assert.equal(clues.length, CALLS);
-    const left = clues.map((_, i) => matches(town, clues.slice(0, i + 1), suspects));
-    left.forEach((list, i) => {
-      assert.ok(list.includes(culprit));
-      const [low, high] = [LEFT[i]].flat();
-      assert.ok(list.length >= low && list.length <= (high || low), `call ${i + 1} leaves ${list.length}`);
+test('from the start, exactly one person fits all the evidence', () => {
+  for (const { made } of cases) {
+    const { suspects, culprit, explained, caller, crime } = made;
+    assert.deepEqual(suspects.filter((suspect) => fits(made, suspect)), [culprit]);
+    const [first, second] = CRIMES[crime].marks;
+    // Neither mark is enough by itself, and someone has an innocent reason.
+    for (const mark of [first, second]) assert.ok(suspects.some((suspect) => suspect !== culprit && suspect.marks.includes(mark)), `${crime}: only the culprit has ${mark}`);
+    assert.ok(explained.marks.includes(first) && !fits(made, explained));
+    assert.equal(caller.act, CRIMES[crime].scene);
+  }
+});
+
+test('the trail starts at the scene, breaks off, and points the right way', () => {
+  for (const { town, made: { trail, culprit, caller } } of cases) {
+    const { steps, shown } = trail;
+    assert.ok(shown >= 9 && shown < steps.length * 0.6, `${shown} of ${steps.length}`);
+    assert.ok(gap(steps[0], caller) < 3);
+    assert.ok(gap(steps[steps.length - 1], culprit) < 2);
+    assert.ok(gap(steps[shown - 1], culprit) > 6, 'it leads right up to the culprit');
+    steps.forEach((step, i) => {
+      if (i) assert.ok(gap(step, steps[i - 1]) < 2.2);
+      assert.ok(Math.max(Math.abs(step.x), Math.abs(step.z)) < town.half);
     });
   }
 });
 
-test('calls never say left, right, north and so on, and always come with pictures', () => {
-  for (const { made: { clues } } of cases) {
-    for (const { text, pictures } of clues) {
-      assert.doesNotMatch(text, /\b(left|north|south|east|west)\b|to the right|undefined/i);
-      assert.ok(text.length < 95, text);
-      assert.ok(pictures.length > 0 && pictures.length <= 3);
+test('people have a block of their own, at a place that suits what they do, and stay there', () => {
+  for (const { town, made: { suspects } } of cases) {
+    assert.ok(suspects.length >= CROWDS[town.size].suspects - 1);
+    assert.equal(new Set(suspects.map(({ block }) => block)).size, suspects.length);
+    for (const suspect of suspects) {
+      const { x0, x1, z0, z1, kind } = town.blocks[suspect.block];
+      assert.ok(ACTS[suspect.act].places.includes(suspect.place));
+      assert.ok(suspect.place === kind || (suspect.place === 'busStop' && town.busStop.block === suspect.block));
+      for (let time = 0; time < 30; time += 1.3) {
+        const at = whereIs(suspect, time);
+        assert.ok(at.x > x0 && at.x < x1 && at.z > z0 && at.z < z1);
+        assert.ok(gap(at, suspect) <= suspect.room + 1e-9);
+      }
     }
   }
 });
 
-test('all crimes, places and landmarks get their turn', () => {
-  const seen = (pick) => new Set(cases.flatMap(({ made }) => pick(made)));
-  assert.equal(seen(({ culprit }) => [culprit.crime]).size, 8);
-  assert.equal(seen(({ clues }) => [clues[0].kind]).size, 4);
-  assert.equal(seen(({ clues }) => [clues[3].kind]).size, Object.keys(LANDMARKS).length + 1);
-  assert.ok([...seen(({ clues }) => [clues[3].kind])].every((kind) => NAMES[kind]));
+test('calls are short, have pictures, never say left, right or north, and rule out the right person', () => {
+  for (const { made: { clues, explained, suspects } } of cases) {
+    assert.equal(clues.length, CALLS);
+    for (const { text, pictures } of clues) {
+      assert.doesNotMatch(text, /\b(north|south|east|west)\b|to the (left|right)|undefined|null/i);
+      assert.ok(text.length < 95, text);
+      assert.ok(pictures.length > 0 && pictures.length <= 2 && pictures.every(Boolean));
+    }
+    const named = suspects.filter(({ person, shirt }) => clues[3].text.includes(`the ${person} in ${shirt}.`));
+    assert.deepEqual(named, [explained]);
+  }
 });
 
-test('calls come by themselves or on request, and in the end the culprit gets away', () => {
+test('help comes on time or on request, which costs the time until then', () => {
   const { town, made } = cases[0];
   const round = createRound(town, made);
-  assert.ok(!dropPin(round, 0, 0));           // nothing to go by yet
-  stepRound(round, PACE.first);
+  assert.ok(!dropPin(round, 0, 0)); // nothing to go by yet
+  stepRound(round, CLOCK.first);
   assert.equal(round.heard, 1);
-  assert.ok(hearCall(round));
-  stepRound(round, PACE.between - 0.1);
+  assert.equal(waitShare(round), 1);
+  stepRound(round, CLOCK.help[0] - 1);
+  assert.equal(round.heard, 1);
+  stepRound(round, 1.1);
   assert.equal(round.heard, 2);
-  stepRound(round, 0.2);
-  assert.equal(round.heard, 3);
-  hearCall(round);
-  hearCall(round);
+  assert.ok(hearCall(round));
+  assert.equal(round.time, CLOCK.help[1]);
+  assert.ok(hearCall(round));
   assert.ok(!hearCall(round));
   dropPin(round, made.culprit.x, made.culprit.z); // never confirmed
-  stepRound(round, PACE.last + 0.1);
+  stepRound(round, CLOCK.end);
   assert.ok(round.result.isLate && !round.result.isCaught);
   assert.equal(round.result.total, 0);
   assert.ok(!confirmPin(round) && !dropPin(round, 0, 0));
@@ -69,39 +99,21 @@ test('calls come by themselves or on request, and in the end the culprit gets aw
 test('scoring: closer and sooner is better', () => {
   assert.deepEqual([0, SCORE.caught, SCORE.near, SCORE.near + 0.1].map(distancePoints), [1000, 600, 1, 0]);
   for (let d = 0; d < 40; d += 0.1) assert.ok(distancePoints(d) >= distancePoints(d + 0.1));
-  for (let calls = 1; calls <= CALLS; calls++) {
-    const { town, made } = cases[calls];
+  assert.deepEqual([0, 45, 90, 140].map(bonusAt), [3, 2, 1, 1]);
+  cases.slice(0, 60).forEach(({ town, made }, i) => {
     const play = (away) => {
       const round = createRound(town, made);
-      for (let i = 0; i < calls; i++) hearCall(round);
+      stepRound(round, CLOCK.first);
+      round.time = i;
       const { x, z } = made.culprit;
-      dropPin(round, x - Math.sign(x) * away, z);
+      dropPin(round, x - (Math.sign(x) || 1) * away, z);
       confirmPin(round);
       return round.result;
     };
-    assert.equal(play(0).total, 1000 * BONUS[calls - 1]);
+    assert.equal(play(0).total, Math.round(1000 * bonusAt(i)));
     assert.ok(play(0).isCaught);
     const miss = play(STREET);
     assert.ok(!miss.isCaught && miss.total > 0 && miss.total < 600 && miss.bonus === 1);
     assert.ok(miss.quote);
-  }
-});
-
-test('the dial helps, but it is no compass', (t) => {
-  const means = { culprit: 0, other: 0 };
-  let misled = 0;
-  for (const { town, made } of cases) {
-    const round = createRound(town, made);
-    round.heard = 3;
-    const read = ({ x, z }) => { dropPin(round, x, z); return readDial(round); };
-    const own = read(made.culprit);
-    const others = made.suspects.filter((suspect) => suspect !== made.culprit).map(read);
-    assert.ok([own, ...others].every((heat) => heat >= 0 && heat <= 1));
-    means.culprit += own / cases.length;
-    means.other += others.reduce((sum, heat) => sum + heat, 0) / others.length / cases.length;
-    if (Math.max(...others) >= own) misled++;
-  }
-  t.diagnostic(`after 3 calls: ${means.culprit.toFixed(2)} on the culprit, ${means.other.toFixed(2)} on others; as hot elsewhere in ${misled} of ${cases.length}`);
-  assert.ok(means.culprit > means.other + 0.25);
-  assert.ok(misled > cases.length * 0.3);
+  });
 });

@@ -18,10 +18,9 @@
   button:disabled { background: #2d3954; color: #8290ab; cursor: default; }
   button:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
   #desk canvas { position: static; display: block; width: 100%; cursor: inherit; }
-  #calls, #phone, #dial { position: fixed; z-index: 1; }
+  #calls, #phone { position: fixed; z-index: 1; }
   #calls { top: 16px; left: 16px; width: clamp(300px, 31vw, 560px); pointer-events: none; }
   #desk #phone { top: 16px; right: 16px; width: clamp(84px, 9vw, 150px); margin: 0; padding: 0; border-radius: 50%; background: none; }
-  #dial { right: 16px; bottom: 74px; width: clamp(150px, 17vw, 280px); pointer-events: none; }
   #keys { position: fixed; z-index: 1; bottom: 16px; left: 50%; transform: translateX(-50%); display: flex; gap: 18px; padding: 9px 16px; font-size: 14px; background: #141e32e0; border-radius: 12px; white-space: nowrap; pointer-events: none; }
   #keys span { display: flex; align-items: center; gap: 6px; }
   kbd { min-width: 14px; padding: 1px 8px; border-radius: 6px; background: #f3f0e6; color: #1a2136; font: 700 13px system-ui, sans-serif; text-align: center; }
@@ -39,7 +38,6 @@
 <div id="desk" hidden>
   <div id="calls" role="status" aria-label="Calls"></div>
   <button id="phone" aria-label="Next call"></button>
-  <div id="dial" aria-label="Hot or cold"></div>
   <div id="keys">
     <span><kbd>click</kbd> pin</span>
     <span><kbd>C</kbd> next call</span>

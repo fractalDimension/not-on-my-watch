@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { ROAD, createTown } = require('../town.js');
-const { CROWDS, CAR, CROSSING, CRIMES, createLife, stepLife, whereIs } = require('../life.js');
+const { CROWDS, CAR, CROSSING, createLife, stepLife } = require('../life.js');
 
 const SIZES = Object.keys(CROWDS);
 const far = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
@@ -56,26 +56,6 @@ test('cars keep to the roads, and pedestrians to sidewalks, paths and crossings'
         assert.ok(walker.isOnRoad);
         assert.ok(town.blocks.some((block) => [block.x0, block.x1].some((x) => Math.abs(x - walker.x) < CROSSING)
           || [block.z0, block.z1].some((z) => Math.abs(z - walker.z) < CROSSING)));
-      }
-    }
-  }
-});
-
-test('suspects: enough of them, each on a block of their own, at a place that suits the crime', () => {
-  for (let seed = 1; seed <= 600; seed++) {
-    const town = createTown(seed, SIZES[seed % 3]);
-    const { suspects } = createLife(town);
-    assert.equal(suspects.length, CROWDS[town.size].suspects, `seed ${seed}, ${town.size}`);
-    assert.equal(new Set(suspects.map(({ block }) => block)).size, suspects.length);
-    assert.equal(new Set(suspects.map(({ crime, shirt }) => crime + shirt)).size, suspects.length);
-    for (const suspect of suspects) {
-      const { x0, x1, z0, z1, kind } = town.blocks[suspect.block];
-      assert.ok(CRIMES[suspect.crime].places.includes(suspect.place));
-      assert.ok(suspect.place === kind || (suspect.place === 'busStop' && town.busStop.block === suspect.block));
-      for (let time = 0; time < 30; time += 0.7) {
-        const { x, z } = whereIs(suspect, time);
-        assert.ok(x > x0 && x < x1 && z > z0 && z < z1);
-        assert.ok(far({ x, z }, suspect) <= suspect.room + 1e-9);
       }
     }
   }
