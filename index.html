@@ -17,10 +17,15 @@
   button { display: block; width: 100%; margin-top: 10px; padding: 13px 20px; border: 0; border-radius: 8px; background: #ffc857; color: #1a2136; font: 600 16px system-ui, sans-serif; cursor: pointer; }
   button:disabled { background: #2d3954; color: #8290ab; cursor: default; }
   button:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
-  #keys { position: fixed; z-index: 1; bottom: 16px; left: 50%; transform: translateX(-50%); display: flex; gap: 22px; padding: 10px 20px; background: #141e32e0; border-radius: 12px; white-space: nowrap; pointer-events: none; }
+  #desk canvas { position: static; display: block; width: 100%; cursor: inherit; }
+  #calls, #phone, #dial { position: fixed; z-index: 1; }
+  #calls { top: 16px; left: 16px; width: clamp(300px, 31vw, 560px); pointer-events: none; }
+  #desk #phone { top: 16px; right: 16px; width: clamp(84px, 9vw, 150px); margin: 0; padding: 0; border-radius: 50%; background: none; }
+  #dial { right: 16px; bottom: 74px; width: clamp(150px, 17vw, 280px); pointer-events: none; }
+  #keys { position: fixed; z-index: 1; bottom: 16px; left: 50%; transform: translateX(-50%); display: flex; gap: 18px; padding: 9px 16px; font-size: 14px; background: #141e32e0; border-radius: 12px; white-space: nowrap; pointer-events: none; }
   #keys span { display: flex; align-items: center; gap: 6px; }
-  kbd { min-width: 14px; padding: 1px 8px; border-radius: 6px; background: #f3f0e6; color: #1a2136; font: 700 15px system-ui, sans-serif; text-align: center; }
-  @media (max-width: 1000px) { #keys { gap: 12px; font-size: 13px; padding: 8px 12px; } kbd { font-size: 12px; padding: 1px 5px; } }
+  kbd { min-width: 14px; padding: 1px 8px; border-radius: 6px; background: #f3f0e6; color: #1a2136; font: 700 13px system-ui, sans-serif; text-align: center; }
+  @media (max-width: 1150px) { #keys { gap: 10px; font-size: 12px; padding: 7px 10px; } kbd { min-width: 0; font-size: 11px; padding: 1px 5px; } }
 </style>
 </head>
 <body>
@@ -31,20 +36,29 @@
   <button id="enter-vr" disabled>Enter VR</button>
   <p id="status" role="status">Checking for a headset…</p>
 </main>
-<div id="keys" hidden>
-  <span><kbd>drag</kbd> or <kbd>Q</kbd><kbd>E</kbd> spin</span>
-  <span><kbd>scroll</kbd> or <kbd>R</kbd><kbd>F</kbd> zoom</span>
-  <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> slide</span>
-  <span><kbd>B</kbd> whole town</span>
-  <span>hold <kbd>N</kbd> new town</span>
-  <span><kbd>P</kbd> pause</span>
+<div id="desk" hidden>
+  <div id="calls" role="status" aria-label="Calls"></div>
+  <button id="phone" aria-label="Next call"></button>
+  <div id="dial" aria-label="Hot or cold"></div>
+  <div id="keys">
+    <span><kbd>click</kbd> pin</span>
+    <span><kbd>C</kbd> next call</span>
+    <span><kbd>drag</kbd> <kbd>Q</kbd><kbd>E</kbd> spin</span>
+    <span><kbd>scroll</kbd> <kbd>R</kbd><kbd>F</kbd> zoom</span>
+    <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> slide</span>
+    <span><kbd>B</kbd> whole town</span>
+    <span>hold <kbd>N</kbd> new town</span>
+    <span><kbd>P</kbd> pause</span>
+  </div>
 </div>
 <script src="vendor/three.min.js"></script>
 <script src="town.js"></script>
 <script src="life.js"></script>
+<script src="cases.js"></script>
 <script src="models.js"></script>
 <script src="cast.js"></script>
 <script src="pictures.js"></script>
+<script src="watch.js"></script>
 <script src="game.js"></script>
 </body>
 </html>

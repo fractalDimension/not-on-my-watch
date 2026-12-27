@@ -2,12 +2,16 @@
 
 A silly neighborhood watch game for the Meta Quest 2 browser. It also plays on a laptop.
 A random town stands on a round table. Cars and pedestrians go about their day while suspects commit petty crimes.
-Later versions add callers who describe one of them, and you find the culprit.
+Neighbors call in about one of them, and every call narrows it down. Drop a pin on the culprit, and press the check mark over it to confirm.
+A close pin scores up to 1,000 points, and a catch counts up to three times as much the fewer calls you needed.
+The dial shows how well the things around your pin match the calls. It does not know where the culprit is.
 
 Play: https://fractaldimension.github.io/not-on-my-watch/ (or open `index.html`)
 
 | | Laptop | Headset |
 |---|---|---|
+| Drop a pin, or confirm it | click | trigger |
+| Next call, next case | C, or click the phone | point at the phone, trigger |
 | Spin the town | drag, or Q and E | right stick, left and right |
 | Zoom | scroll, or R and F | right stick, up and down |
 | Slide, when zoomed in | WASD or arrows | left stick |
@@ -17,6 +21,6 @@ Play: https://fractaldimension.github.io/not-on-my-watch/ (or open `index.html`)
 
 Address options: `?seed=7` for a certain town, `?size=medium` (6 by 6 blocks) or `?size=large` (7 by 7) instead of 5 by 5, `?scale=1` for a coarser and faster picture in the headset.
 
-- `town.js` plans a town and `life.js` moves everyone in it; neither draws. `models.js` draws the town and `cast.js` everyone in it. `pictures.js` paints the signs. `game.js` is the rest.
+- `town.js` plans a town and `life.js` moves everyone in it; neither draws. `models.js` draws the town and `cast.js` everyone in it. `cases.js` makes a case and scores it, and `watch.js` shows it. `pictures.js` paints the signs. `game.js` is the rest.
 - Tests: `node --test`
 - `vendor/three.min.js` is three.js 0.188.0, bundled as a plain script.

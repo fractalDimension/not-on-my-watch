@@ -1,7 +1,7 @@
 'use strict';
-/* global THREE, SIZES, createTown, drawTown, edge, createLife, stepLife, Cast, drawLife, paintBoard, paintPause */
+/* global THREE, SIZES, createTown, drawTown, edge, createLife, stepLife, Cast, drawLife, createCase, Watch, HEIGHT, paintBoard, paintPause */
 
-const VERSION = '0.2.0';
+const VERSION = '0.3.0';
 const VR_LIFT = 0.15;      // metres added to the real height in a headset
 const DEAD_ZONE = 0.15;
 const TABLE = 0.95;        // metres from the middle of the table to its edge
@@ -58,10 +58,10 @@ const slab = new THREE.Mesh(new THREE.CylinderGeometry(TABLE, TABLE * 0.92, 0.06
 slab.position.y = -0.035;
 const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.3, 1, 24).translate(0, -0.5, 0), wood);
 leg.position.y = -0.05;
-const board = new THREE.Mesh(new THREE.PlaneGeometry(2.1, 2.1 * 352 / 1536), plain(0xffffff, { map: paintBoard(), transparent: true }));
-board.position.set(0, 0.36, -TABLE - 0.25);
-board.rotation.x = -0.35;
-board.visible = false;     // the laptop shows its keys on the page
+const board = new THREE.Mesh(new THREE.PlaneGeometry(0.8, 0.8 * 704 / 1024), plain(0xffffff, { map: paintBoard(), transparent: true }));
+board.position.set(-1.2, 0.55, -TABLE - 0.02);
+board.rotation.set(-0.2, 0.5, 0, 'YXZ');
+board.visible = false;     // the laptop shows its keys and the other boards on the page
 table.add(rim, slab, leg, board);
 
 // ---- the town, and how it lies on the table: turned, enlarged, and with (x, z) of the town in the middle
@@ -78,15 +78,23 @@ function openTown(seed) {
     table.remove(townMesh);
     townMesh.geometry.dispose();
   }
-  town = createTown(seed, SIZES[options.get('size')] ? options.get('size') : 'small');
+  const size = SIZES[options.get('size')] ? options.get('size') : 'small';
+  let found = null;
+  for (let next = seed; !found; next = newSeed()) { // hardly ever, a town has no fair case
+    town = createTown(next, size);
+    found = createCase(town);
+  }
   townMesh = drawTown(town);
   townMesh.add(cast.group);
   table.add(townMesh);
-  life = createLife(town);
+  life = createLife(town, found.suspects);
+  watch.open(town, townMesh, found);
   for (let i = 0; i < 90; i++) stepLife(life, 1 / 30); // so that the cars are on their way
   Object.assign(wanted, fresh());
   Object.assign(view, wanted);
 }
+const watch = new Watch(table, renderer, cast, (...at) => toTable(...at), (point) => toTown(point), (...what) => shows(...what));
+const nextCase = () => openTown(newSeed());
 const newSeed = () => 1 + Math.floor(Math.random() * 999999);
 
 const townScale = (zoom) => TABLE / (town.half * 1.43) * zoom; // at zoom 1 the corners just fit on the round table
@@ -113,12 +121,18 @@ function moveTown(dt) {
   for (const key of Object.keys(view)) view[key] += (wanted[key] - view[key]) * follow;
   placeTown();
 }
+// From a point in town to one on the table, and back
+const TOWN = new THREE.Matrix4();
+const toTable = (x, y, z) => new THREE.Vector3(x, y, z).applyMatrix4(TOWN);
+const toTown = (point) => point.clone().applyMatrix4(TOWN.clone().invert());
 function placeTown() {
   const size = townScale(view.zoom);
   const [sin, cos] = [Math.sin(view.turn), Math.cos(view.turn)];
   townMesh.scale.setScalar(size);
   townMesh.rotation.y = view.turn;
   townMesh.position.set(-(view.x * cos + view.z * sin) * size, 0, (view.x * sin - view.z * cos) * size);
+  townMesh.updateMatrix();
+  TOWN.copy(townMesh.matrix);
   table.getWorldPosition(edge.middle.value);
   edge.radius.value = TABLE;
 }
@@ -158,6 +172,7 @@ scene.add(sign);
 const pausePictures = { true: paintPause(true), false: paintPause(false) };
 sign.material.map = pausePictures.false;
 function togglePause() {
+  pointed = null;
   paused = !paused;
   sign.visible = paused;
   held = 0;
@@ -179,7 +194,7 @@ function updateHold(isDown, dt) {
   if (!isDown) isHoldDone = false;
   held = isDown && !isHoldDone ? held + dt : 0;
   if (held >= HOLD) {
-    openTown(newSeed());
+    nextCase();
     held = 0;
     isHoldDone = true;
   }
@@ -196,12 +211,15 @@ function updateRing() {
 const keys = new Set();
 let playing = false;
 let dragFrom = null;
+let dragged = 0;           // pixels since the button went down: more than a few make it a drag, not a click
+let mouse = null;          // where the mouse is over the town
+let pointed = null;        // what the mouse or the last used controller points at
 function setPlaying(on) {
   playing = on;
   keys.clear();
   dragFrom = null;
   $('menu').hidden = on;
-  $('keys').hidden = !on || renderer.xr.isPresenting;
+  $('desk').hidden = !on || renderer.xr.isPresenting;
   resize();
 }
 $('play').addEventListener('click', () => { $('play').blur(); setPlaying(true); });
@@ -209,14 +227,32 @@ const isSteering = () => playing && !paused && !renderer.xr.isPresenting;
 canvas.addEventListener('pointerdown', (event) => {
   if (!isSteering()) return;
   dragFrom = event.clientX;
+  dragged = 0;
+  mouse = { x: event.clientX, y: event.clientY };
   canvas.setPointerCapture(event.pointerId);
 });
 canvas.addEventListener('pointermove', (event) => {
+  mouse = { x: event.clientX, y: event.clientY };
   if (dragFrom === null || !isSteering()) return;
+  dragged += Math.hypot(event.movementX, event.movementY);
+  if (dragged <= 5) return;
   spin((event.clientX - dragFrom) * 0.006);
   dragFrom = event.clientX;
 });
-for (const type of ['pointerup', 'pointercancel']) canvas.addEventListener(type, () => { dragFrom = null; });
+canvas.addEventListener('pointerup', () => {
+  if (dragFrom !== null && dragged <= 5 && isSteering()) watch.press(aimMouse(), nextCase);
+  dragFrom = null;
+});
+canvas.addEventListener('pointercancel', () => { dragFrom = null; });
+canvas.addEventListener('pointerleave', () => { mouse = null; });
+function aimMouse() {
+  if (!mouse || !isSteering()) return null;
+  const caster = new THREE.Raycaster();
+  caster.setFromCamera(new THREE.Vector2(mouse.x / innerWidth * 2 - 1, 1 - mouse.y / innerHeight * 2), camera);
+  return watch.aim(caster.ray, false);
+}
+for (const [name, panel] of [['calls', watch.calls], ['phone', watch.phone], ['dial', watch.dial]]) $(name).append(panel.canvas);
+$('phone').addEventListener('click', () => { $('phone').blur(); if (isSteering()) watch.pressPhone(nextCase); });
 canvas.addEventListener('wheel', (event) => {
   event.preventDefault();
   // Mice report big steps and touchpads many small ones, some browsers in lines instead of pixels.
@@ -230,6 +266,8 @@ document.addEventListener('keydown', (event) => {
     if (paused) togglePause();
     setPlaying(false);
   } else if (event.code === 'KeyB' && !paused) showWholeTown();
+  else if (event.code === 'KeyC' && !paused) watch.pressPhone(nextCase);
+  else if (event.code === 'Enter' && !paused) watch.confirm();
   if (playing) keys.add(event.code);
 });
 document.addEventListener('keyup', (event) => keys.delete(event.code));
@@ -247,17 +285,42 @@ function updateLaptop(dt) {
 }
 
 // ---- headset. buttons: 0 trigger, 1 grip, 3 stick pushed in, 4 A or X, 5 B or Y. axes 2 and 3: the stick.
+let active = null;         // the hand that pulled the trigger last
 const hands = [0, 1].map((index) => {
   const space = renderer.xr.getController(index);
-  const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 0, -0.5)]),
+  const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 0, -1)]),
     new THREE.LineBasicMaterial({ color: 0x7d89a3 }));
   space.add(new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.045, 0.13), new THREE.MeshLambertMaterial({ color: 0x46526e })), line);
   rig.add(space);
-  const hand = { space, source: null, down: {} };
+  line.scale.z = 0.5;
+  const spot = new THREE.Mesh(new THREE.SphereGeometry(0.008, 10, 8), plain(0xffffff));
+  space.add(spot);
+  const hand = { space, line, spot, source: null, down: {} };
+  space.addEventListener('selectstart', () => {
+    active = hand;
+    if (!paused && renderer.xr.isPresenting && !needsTable && watch.press(aimHand(hand), nextCase)) vibrate(hand);
+  });
   space.addEventListener('connected', (event) => { hand.source = event.data; });
   space.addEventListener('disconnected', () => { hand.source = null; hand.down = {}; });
   return hand;
 });
+function aimHand({ space, source }) {
+  if (!source) return null;
+  space.updateWorldMatrix(true, false);
+  return watch.aim(new THREE.Ray(new THREE.Vector3().setFromMatrixPosition(space.matrixWorld), new THREE.Vector3(0, 0, -1).transformDirection(space.matrixWorld)), true);
+}
+// The line of each controller ends at what it points at.
+function aimHands() {
+  pointed = null;
+  for (const hand of hands) {
+    const target = paused ? null : aimHand(hand);
+    const far = target ? hand.space.worldToLocal(target.point.clone()).length() : 0.5;
+    hand.line.scale.z = far;
+    hand.spot.visible = Boolean(target);
+    hand.spot.position.z = -far;
+    if (target && (hand === active || !pointed)) pointed = target;
+  }
+}
 function vibrate(hand) {
   const pad = hand.source && hand.source.gamepad;
   const motor = pad && pad.hapticActuators && pad.hapticActuators[0];
@@ -315,6 +378,7 @@ renderer.xr.addEventListener('sessionstart', () => {
   camera.position.set(0, 0, 0);
   needsTable = true;
   board.visible = true;
+  for (const panel of watch.boards) panel.visible = true;
   setPlaying(true);
   showWholeTown();
 });
@@ -323,6 +387,7 @@ renderer.xr.addEventListener('sessionend', () => {
   held = 0;
   rig.position.y = 0;
   board.visible = false;
+  for (const panel of watch.boards) panel.visible = false;
   resetCamera();           // the headset leaves its own position, turn and scale behind
   setPlaying(false);
 });
@@ -347,6 +412,7 @@ function resize() {
 window.addEventListener('resize', resize);
 
 $('version').textContent = `v${VERSION}`;
+for (const panel of watch.boards) panel.visible = false;
 openTown(Number(options.get('seed')) || newSeed());
 resetCamera();
 resize();
@@ -362,7 +428,15 @@ function frame(milliseconds) {
   else if (!playing) spin(0.12 * dt);  // behind the menu
   if (!paused) {
     moveTown(dt);
-    stepLife(life, dt);
+    if (playing && !needsTable) {
+      const wasOpen = !watch.round.result;
+      watch.step(dt);
+      if (wasOpen && watch.round.result) showWholeTown();
+    }
+    if (!watch.round.result) stepLife(life, dt); // the town holds its breath for the result
+    if (renderer.xr.isPresenting) aimHands();
+    else pointed = aimMouse();
+    watch.draw(pointed, playing);
     drawLife(cast, life, town, shows, dt);
   }
   updateRing();

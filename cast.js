@@ -3,7 +3,7 @@
 // Draws cars, people and props. Every kind of part is one draw call, however many there are.
 
 const CLOTHES = {
-  bright: { red: 0xe0322a, blue: 0x2b6bea, green: 0x0d9a45, yellow: 0xffd21f, purple: 0x9340d6, white: 0xffffff },
+  bright: { red: 0xe0322a, blue: 0x2b6bea, green: 0x0d9a45, yellow: 0xffd21f, purple: 0x9340d6, white: 0xffffff, none: 0x8d929c },
   dull: [0x8d929c, 0xa59a88, 0x75808c, 0x9c8f80, 0x6f7a72],
 };
 const LOOKS_OF = {
@@ -108,6 +108,9 @@ class Cast {
       mesh.instanceColor.needsUpdate = true;
     }
   }
+
+  // Hides every other shape until the next frame.
+  only(names) { for (const [name, mesh] of Object.entries(this.meshes)) mesh.visible = mesh.visible && names.includes(name); }
 
   // stride: how far the legs swing. arms: how far each is raised, left and right; 0 hangs down and 3 points up.
   person(frame, { shirt, isWoman, look, stride = 0, arms = [0, 0], isSitting = false }) {

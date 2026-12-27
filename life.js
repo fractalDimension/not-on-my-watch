@@ -29,10 +29,11 @@ const SPOTS = {
   fountain: [[0, 2, 0]], playground: [[0, -0.1, 0.8]], shops: [[0, 3.5, 0.6]], flats: [[-2, 2.6, 0.9], [2.2, -2.7, 0.9]],
 };
 
-function createLife(town) {
+// The suspects of a case, or else some random ones.
+function createLife(town, cast = null) {
   const random = createRandom(town.seed + 2);
   const { cars, walkers, suspects } = CROWDS[town.size];
-  const life = { time: 0, random, suspects: placeSuspects(town, random, suspects) };
+  const life = { time: 0, random, suspects: cast || placeSuspects(town, random, suspects) };
   life.traffic = createTraffic(town, random, cars);
   life.walkers = createWalkers(town, random, walkers, life);
   return life;
@@ -304,4 +305,4 @@ function whereIs({ crime, x, z, room, angle, phase }, time) {
   return { x, z, heading: angle + Math.sin(t * 0.7) * 0.5, isWalking: false };
 }
 
-if (typeof module !== 'undefined') module.exports = { CROWDS, CAR, CROSSING, CRIMES, SHIRTS, createLife, stepLife, whereIs };
+if (typeof module !== 'undefined') module.exports = { CROWDS, CAR, CROSSING, CRIMES, SHIRTS, placeSuspects, createLife, stepLife, whereIs };

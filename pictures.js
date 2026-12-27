@@ -37,18 +37,19 @@ function arrow(ctx, x0, y0, x1, y1, isDouble) {
   if (isDouble) head(x0, y0, angle + Math.PI);
 }
 
-// lit: 'left-right', 'up-down', 'around', 'press' for the stick, or the letter on a button.
+// lit: 'left-right', 'up-down', 'around', 'press' for the stick, 'trigger', or the letter on a button.
 function drawController(ctx, lit, isRight, x, y, size) {
   ctx.save();
   ctx.translate(x + (isRight ? 0 : size), y);
   ctx.scale((isRight ? 1 : -1) * size / 100, size / 100);
   const fill = (colour, path) => { ctx.fillStyle = colour; ctx.fill(new Path2D(path)); };
-  fill(DIM, ICON.trigger);
+  fill(lit === 'trigger' ? LIT : DIM, ICON.trigger);
   fill(DIM, ICON.grip);
   fill('#46526e', ICON.body);
   for (const part of ['upper', 'lower']) dot(ctx, DIM, ICON[part], 7);
   const button = { A: 'lower', B: 'upper' }[lit];
-  dot(ctx, button ? DIM : LIT, ICON.stick, button ? 9 : 14);
+  const isStick = !button && lit !== 'trigger';
+  dot(ctx, isStick ? LIT : DIM, ICON.stick, isStick ? 14 : 9);
   if (button) {
     dot(ctx, LIT, ICON[button], 17);
     ctx.translate(...ICON[button]);
@@ -57,7 +58,7 @@ function drawController(ctx, lit, isRight, x, y, size) {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(lit, 0, 2);
-  } else {
+  } else if (isStick) {
     const [cx, cy] = ICON.stick;
     ctx.strokeStyle = ctx.fillStyle = LIT;
     ctx.lineWidth = 7;
@@ -108,6 +109,24 @@ const RESULTS = {
     ctx.stroke();
     for (const at of [[36, 36], [64, 36], [50, 50], [36, 64], [64, 64]]) dot(ctx, '#ffffff', at, 6);
   },
+  pin(ctx) {
+    ctx.beginPath();
+    ctx.moveTo(50, 30);
+    ctx.lineTo(50, 90);
+    ctx.stroke();
+    dot(ctx, '#ff4d6d', [50, 26], 20);
+  },
+  phone(ctx) {
+    ctx.save();
+    ctx.translate(50, 50);
+    ctx.rotate(-0.8);
+    ctx.lineWidth = 17;
+    ctx.beginPath();
+    ctx.arc(0, 24, 38, Math.PI * 1.17, Math.PI * 1.83);
+    ctx.stroke();
+    for (const side of [-1, 1]) ctx.fillRect(side * 34 - 12, 4, 24, 20);
+    ctx.restore();
+  },
   pause(ctx) {
     ctx.fillRect(28, 20, 14, 60);
     ctx.fillRect(58, 20, 14, 60);
@@ -115,9 +134,16 @@ const RESULTS = {
 };
 
 const BOARD = [
-  ['left-right', true, 'spin'], ['up-down', true, 'zoom'], ['around', false, 'slide'],
-  ['B', true, 'whole'], ['A', true, 'fresh', '1 s'], ['press', true, 'pause'],
+  ['trigger', true, 'pin'], ['left-right', true, 'spin'], ['up-down', true, 'zoom'], ['around', false, 'slide'],
+  ['trigger', true, 'phone'], ['B', true, 'whole'], ['A', true, 'fresh', '1 s'], ['press', true, 'pause'],
 ];
+
+function tile(ctx, colour, x, y, wide, high, round) {
+  ctx.fillStyle = colour;
+  ctx.beginPath();
+  ctx.roundRect(x, y, wide, high, round);
+  ctx.fill();
+}
 
 function picture(wide, high, paint) {
   const canvas = document.createElement('canvas');
@@ -142,20 +168,17 @@ function drawResult(ctx, name, x, y, size) {
   ctx.restore();
 }
 
-const paintBoard = () => picture(1536, 352, (ctx) => {
-  ctx.fillStyle = '#141e32';
-  ctx.beginPath();
-  ctx.roundRect(0, 0, 1536, 352, 40);
-  ctx.fill();
+const paintBoard = () => picture(1024, 704, (ctx) => {
+  tile(ctx, '#141e32', 0, 0, 1024, 704, 40);
   BOARD.forEach(([lit, isRight, result, note], i) => {
-    const middle = 128 + i * 256;
-    drawController(ctx, lit, isRight, middle - 72, 24, 160);
-    drawResult(ctx, result, middle - (note ? 82 : 48), 222, 96);
+    const [middle, y] = [128 + (i % 4) * 256, i < 4 ? 0 : 352];
+    drawController(ctx, lit, isRight, middle - 72, y + 34, 160);
+    drawResult(ctx, result, middle - (note ? 82 : 48), y + 224, 96);
     if (!note) return;
     ctx.fillStyle = '#ffffff';
     ctx.font = `700 48px ${FONT}`;
     ctx.textBaseline = 'middle';
-    ctx.fillText(note, middle + 26, 272);
+    ctx.fillText(note, middle + 26, y + 274);
   });
 });
 
@@ -179,3 +202,181 @@ const paintPause = (isVr) => picture(512, 512, (ctx) => {
     ctx.fillText('P', 256, 386);
   }
 });
+
+// ---------------------------------------------------------------- panels that change during a case
+
+const INK = '#1a2136';
+const PAPER = '#f6f2e7';
+const GOOD = '#1f9d57';
+const BAD = '#d63d3d';
+
+// The same canvas is shown on the page of a laptop and on a board in the headset.
+class Panel {
+  constructor(wide, high, metres) {
+    this.texture = picture(wide, high, () => {});
+    this.canvas = this.texture.image;
+    this.ctx = this.canvas.getContext('2d');
+    this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(metres, metres * high / wide), new THREE.MeshBasicMaterial({ map: this.texture, transparent: true }));
+    this.shown = null;
+  }
+
+  // Paints only when `key` is another one than last time.
+  paint(key, draw) {
+    if (key === this.shown) return;
+    this.shown = key;
+    this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+    draw(this.ctx, this.canvas.width, this.canvas.height);
+    this.texture.needsUpdate = true;
+  }
+}
+
+function writeLines(ctx, text, x, y, wide, high) {
+  const lines = [''];
+  for (const word of text.split(' ')) {
+    const longer = `${lines[lines.length - 1]} ${word}`.trim();
+    if (ctx.measureText(longer).width > wide) lines.push(word);
+    else lines[lines.length - 1] = longer;
+  }
+  lines.forEach((line, i) => ctx.fillText(line, x, y + (i - (lines.length - 1) / 2) * high));
+}
+
+function drawShirt(ctx, colour, size) {
+  ctx.save();
+  ctx.scale(size / 100, size / 100);
+  ctx.fillStyle = colour;
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 4;
+  ctx.lineJoin = 'round';
+  const shape = new Path2D('M36 16Q50 28 64 16L92 32L82 52L73 47V86H27V47L18 52L8 32Z');
+  ctx.fill(shape);
+  ctx.stroke(shape);
+  ctx.restore();
+}
+// Pictures of things in town come from the models themselves (`icons`); shirts are painted.
+function drawIcon(ctx, icons, shirts, name, x, y, size) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.beginPath();
+  ctx.roundRect(0, 0, size, size, size * 0.14);
+  ctx.clip();
+  if (icons[name]) ctx.drawImage(icons[name], 0, 0, size, size);
+  else {
+    ctx.fillStyle = '#b9d3e6';
+    ctx.fillRect(0, 0, size, size);
+    drawShirt(ctx, shirts[name], size);
+  }
+  ctx.restore();
+}
+function drawIcons(ctx, icons, shirts, names, x, y, room) {
+  const size = names.length > 1 ? (room - 10) / 2 : room;
+  names.forEach((name, i) => {
+    const isAlone = i === names.length - 1 && i % 2 === 0 && names.length > 1;
+    drawIcon(ctx, icons, shirts, name, x + (isAlone ? (room - size) / 2 : (i % 2) * (size + 10)), y + (names.length === 2 ? size / 2 : Math.floor(i / 2) * (size + 10)), size);
+  });
+}
+
+// The newest call in a speech bubble, and below it one card for each call: what it told, and the bonus for stopping there.
+function drawCalls(ctx, { clues, heard, result }, { icons, shirts, bonuses, share, tally }) {
+  tile(ctx, PAPER, 0, 0, 1200, 400, 44);
+  ctx.beginPath();
+  ctx.moveTo(1080, 398);
+  ctx.lineTo(1140, 398);
+  ctx.lineTo(1150, 424);
+  ctx.fill();
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = INK;
+  if (result) {
+    ctx.textAlign = 'left';
+    ctx.fillStyle = result.isCaught ? GOOD : BAD;
+    ctx.font = `800 96px ${FONT}`;
+    ctx.fillText(result.isCaught ? 'CAUGHT!' : 'GOT AWAY', 44, 74);
+    ctx.textAlign = 'right';
+    ctx.fillText(Math.round(result.total * share).toLocaleString('en-US'), 1156, 74);
+    ctx.fillStyle = INK;
+    ctx.font = `600 40px ${FONT}`;
+    const away = Number.isFinite(result.distance) && !result.isLate ? `${result.blocks < 0.15 ? 'Right on the spot' : `${result.blocks.toFixed(1)} blocks away`}` : 'No pin confirmed';
+    ctx.fillText(result.isCaught ? `${result.points.toLocaleString('en-US')} × ${result.bonus}` : '', 1156, 146);
+    ctx.textAlign = 'left';
+    ctx.fillText(away, 44, 146);
+    ctx.font = `500 46px ${FONT}`;
+    writeLines(ctx, result.quote, 44, 244, 1112, 56);
+    ctx.font = `600 34px ${FONT}`;
+    ctx.fillStyle = '#5b6680';
+    ctx.fillText(`${tally.caught} of ${tally.cases} caught · ${tally.points.toLocaleString('en-US')} points so far`, 44, 356);
+  } else if (heard) {
+    const { text, pictures } = clues[heard - 1];
+    drawIcons(ctx, icons, shirts, pictures, 36, 36, 328);
+    ctx.fillStyle = INK;
+    ctx.textAlign = 'left';
+    ctx.font = `600 58px ${FONT}`;
+    writeLines(ctx, text, 400, 200, 770, 70);
+  } else {
+    ctx.textAlign = 'center';
+    ctx.font = `600 58px ${FONT}`;
+    ctx.fillText('All quiet in the neighborhood…', 600, 200);
+  }
+  clues.forEach(({ pictures }, i) => {
+    const [x, isNow, isHeard] = [i * 242, i === heard - 1, i < heard];
+    tile(ctx, isNow ? LIT : isHeard ? '#3a4867' : '#1c2740', x, 430, 232, 210, 26);
+    if (isHeard) drawIcons(ctx, icons, shirts, pictures, x + 44, 440, 144);
+    ctx.fillStyle = isNow ? INK : isHeard ? '#8492b0' : '#c9d2e6';
+    ctx.textAlign = 'center';
+    ctx.font = `800 ${isHeard ? 42 : 60}px ${FONT}`;
+    ctx.fillText(`×${bonuses[i]}`, x + 116, isHeard ? 613 : 535);
+  });
+}
+
+// The phone, with the time until the next call around it. After a case it becomes the button for the next one.
+function drawPhone(ctx, { isDone, canCall, share, isLast }) {
+  dot(ctx, '#141e32', [128, 128], 126);
+  if (isDone) {
+    dot(ctx, LIT, [128, 128], 108);
+    ctx.fillStyle = INK;
+    ctx.fill(new Path2D('M98 72L188 128L98 184Z'));
+    return;
+  }
+  dot(ctx, canCall ? '#2f7d5b' : '#4a5568', [128, 128], 94);
+  ctx.strokeStyle = isLast ? '#ff5c5c' : LIT;
+  ctx.lineWidth = 16;
+  ctx.beginPath();
+  ctx.arc(128, 128, 110, -Math.PI / 2, -Math.PI / 2 + share * Math.PI * 2);
+  ctx.stroke();
+  drawResult(ctx, 'phone', 68, 68, 120);
+}
+
+// Cold on one side, hot on the other. Without a pin the needle rests.
+function drawDial(ctx, heat, isOn) {
+  tile(ctx, '#141e32', 0, 0, 512, 300, 36);
+  const colours = ['#3f8cff', '#59b7e8', '#c9cfd8', '#ffb347', '#ff7a2f', '#f0342c'];
+  ctx.lineCap = 'butt';
+  ctx.lineWidth = 58;
+  ctx.globalAlpha = isOn ? 1 : 0.35;
+  colours.forEach((colour, i) => {
+    ctx.strokeStyle = colour;
+    ctx.beginPath();
+    ctx.arc(256, 252, 178, Math.PI * (1 + i / 6) + 0.015, Math.PI * (1 + (i + 1) / 6) - 0.015);
+    ctx.stroke();
+  });
+  // A snowflake and a flame
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = '#a9d3ff';
+  ctx.lineWidth = 6;
+  for (let i = 0; i < 3; i++) {
+    const [x, y] = [Math.cos(i * Math.PI / 3) * 24, Math.sin(i * Math.PI / 3) * 24];
+    ctx.beginPath();
+    ctx.moveTo(42 - x, 44 - y);
+    ctx.lineTo(42 + x, 44 + y);
+    ctx.stroke();
+  }
+  ctx.fillStyle = '#ff7a2f';
+  ctx.fill(new Path2D('M470 14Q500 40 492 62Q486 80 468 80Q448 78 446 58Q446 44 456 36Q458 48 466 48Q476 40 470 14Z'));
+  ctx.globalAlpha = 1;
+  const angle = Math.PI * (1 + (isOn ? heat : 0) * 0.94 + 0.03);
+  ctx.strokeStyle = isOn ? '#ffffff' : '#5b6680';
+  ctx.lineWidth = 14;
+  ctx.beginPath();
+  ctx.moveTo(256, 252);
+  ctx.lineTo(256 + Math.cos(angle) * 170, 252 + Math.sin(angle) * 170);
+  ctx.stroke();
+  dot(ctx, isOn ? '#ffffff' : '#5b6680', [256, 252], 24);
+}

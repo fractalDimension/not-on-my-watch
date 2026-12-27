@@ -242,6 +242,19 @@ function drawBusStop(parts, { x, z, isSouth }) {
 const townMaterial = cutAtEdge(new THREE.MeshLambertMaterial({ vertexColors: true }));
 const movingMaterial = cutAtEdge(new THREE.MeshLambertMaterial({ vertexColors: true }), true);
 
+// One of each kind of place, for the pictures on the calls.
+function drawSample(kind) {
+  const parts = new Parts();
+  parts.at(0, 0, 99).box(PAINT.kerb, 9.6, HEIGHT.kerb, 9.6).sheet(PAINT.lawn, 8.8, 8.8, 0, G, 0);
+  if (kind === 'homes') ['red', 'blue', 'yellow'].forEach((roof, i) => drawHouse(parts, { x: [-2.3, 2.3, 2.3][i], z: [0.6, -2.3, 2.3][i], roof, turn: 0 }));
+  else if (kind === 'busStop') drawBusStop(parts, { x: 0, z: 0, isSouth: true });
+  else if (kind === 'park') {
+    parts.sheet(PAINT.path, 8.8, 1, 0, G + 0.02, 0).sheet(PAINT.path, 1, 8.8, 0, G + 0.021, 0);
+    for (const [x, z] of [[-2.4, -2.2], [2.2, -2.6], [-2.6, 2.4], [2.5, 2.1]]) parts.tree(x, z, 1.4, { pick: (list) => list[0] });
+  } else LOOKS[kind](parts);
+  return parts.build();
+}
+
 function drawTown(town) {
   const random = createRandom(town.seed + 1);
   const parts = new Parts();
@@ -313,4 +326,16 @@ function drawTown(town) {
   const mesh = new THREE.Mesh(parts.build(), townMaterial);
   mesh.frustumCulled = false;   // the table decides what shows, and three.js can't know that
   return mesh;
+}
+
+// The culprit ends up in this, whether they like it or not.
+function drawCage() {
+  const parts = new Parts().at(0, 0, 0.5);
+  const steel = 0x2b3142;
+  for (let i = -3; i <= 3; i++) {
+    for (const side of [-1.9, 1.9]) parts.box(steel, 0.16, 4.8, 0.16, i * 0.63, 0, side).box(steel, 0.16, 4.8, 0.16, side, 0, i * 0.63);
+    parts.box(steel, 0.12, 0.12, 3.9, i * 0.63, 4.75, 0);
+  }
+  for (const y of [0.1, 4.7]) for (const side of [-1.9, 1.9]) parts.box(PAINT.gold, 4, 0.24, 0.24, 0, y, side).box(PAINT.gold, 0.24, 0.24, 4, side, y, 0);
+  return parts.build();
 }
